@@ -41,6 +41,25 @@ pytest
 
 Gemini-genererte råd og forklaringer direkte fra eksterne tjenester er ikke dekket av disse katalogene ennå.
 
+## Bruk Giellaverdde som egen AI-skill
+
+`skills/giellaverdde/` er en selvstendig skill som kan gjenbrukes utenfor Jorgaleaddji. Den følger den vanlige Agent Skills-strukturen med `SKILL.md` og tilhørende `references/`. Jorgaleaddji leser filene direkte; andre AI-verktøy oppdager ikke nødvendigvis rotmappen `skills/` automatisk, så installer eller kopier skillen til verktøyets støttede plassering.
+
+### Claude Code
+
+Claude Code oppdager prosjektspesifikke skills under `.claude/skills/` og personlige skills under `~/.claude/skills/`. Fra et klonet Jorgaleaddji-repositorium kan du installere skillen for det aktuelle prosjektet slik:
+
+```bash
+mkdir -p .claude/skills
+cp -R /path/to/Jorgaleaddji/skills/giellaverdde .claude/skills/giellaverdde
+```
+
+Bytt ut `/path/to/Jorgaleaddji` med stien til klonen. For personlig bruk på tvers av prosjekter kopierer du den i stedet til `~/.claude/skills/giellaverdde/`. Start Claude Code på nytt ved behov, og kall skillen med `/giellaverdde` eller la Claude velge den ut fra beskrivelsen i `SKILL.md`. Se [Claude Code-dokumentasjonen om skills](https://code.claude.com/docs/en/skills).
+
+### Gemini CLI og andre verktøy
+
+Bruk verktøyets dokumenterte installasjons- eller discovery-mekanisme for Agent Skills. Behold hele `giellaverdde/`-mappen, spesielt `SKILL.md` og `references/`, og plasser den der verktøyet forventer skills. Ikke anta at alle klienter automatisk leser `skills/` fra roten; stier og støtte for referansefiler varierer mellom verktøy.
+
 ## Språklig normgrunnlag
 1. **Sámediggi & Sámi Giellagáldu: Riektačállinrávvagat (reviderejuvvon 2019)** – Tegnsetting (`”...”`, komma, tankestrek `–`, skråstrek), sammensatte ord og flerordsuttrykk (*Min Áigi -aviisa*), store/små forbokstaver, tall- og datobøyning, fremmedord og laktapartihkkalat.
 2. **NRK Sámi Giellagiehtagirji** – Verbspråk mot substantivsyke, aktiv form fremfor unødvendig passiv, refleksivt *iežas* vs. *su*, spørrepartikkel *-go*, *vai* vs. *dahje*, og kasusstyring (rekšuvdna).
