@@ -15,7 +15,7 @@ Oversettelse går direkte fra kildeteksten til Gemini med DULKA-skillen som over
 - **Google GenAI SDK (`google-genai >= 3.2.0`) & Interactions API:** Modellvalget omfatter `gemini-4-hydrogen` (standard), `gemini-4-argon`, `gemini-3.8-flash` og `gemini-3.5-flash-lite`, med valgbar tenkedybde (`low`, `medium`, `high`). Ved utilgjengelig modell eller kvoteproblemer forsøkes Hydrogen, deretter Flash og Flash-Lite, uten å prøve Argon automatisk. Tilgjengelighet, kvoter og priser avhenger av Google og API-prosjektet; sjekk [Googles priser](https://ai.google.dev/gemini-api/docs/pricing). Gemini-forespørsler har en timeout på 10 minutter.
 - **Egen ordliste / terminologi & hurtigoppslag i Sátni.org:** Legg inn faste fagtermer (`kildeord = samisk term`) og slå opp markerte ord direkte i Giellagáldus termbase på [Sátni.org](https://satni.org).
 - **Endringsvisning (Diff) & samisk spesialtegn-rad:** Se nøyaktig hvilke ord som ble endret i språkvasken, og sett raskt inn `Á á Č č Đ đ Ŋ ŋ Š š Ŧ ŧ Ž ž ” –`.
-- **DULKA-oversettelse og Divvun-stavekontroll:** Gemini følger den separate `dulka`-skillen for oversettelse, og bruker `giellaverdde` for nordsamisk korrektur. Divvun Speller kontrollerer kun stavemåte etterpå; grammatikkontroll og TartuNLP brukes ikke.
+- **Dulka-oversettelse og Divvun-stavekontroll:** Gemini følger den separate `dulka`-skillen for oversettelse, og bruker `giellaverdde` for nordsamisk korrektur. Divvun Speller kontrollerer kun stavemåte etterpå.
 - **Lange tekster:** Tekster på opptil 50 000 tegn deles automatisk opp ved linjeskift eller mellomrom før behandling og settes sammen igjen. En feil i én tekstdel stopper ikke resten av pipelinen. «Språkvask & råd» viser lokale språkråd, og Divvun Speller kontrollerer stavemåte separat. Fremdriften viser hvilken tekstdel som behandles.
 - **Raskt webgrensesnitt:** Ingen ekstern JS-kompilering ved oppstart, tastatur- og skjermleserstøtte, avbryt-knapp (`AbortController`) og nøkkelhåndtering via HTTP-headere. Enkelte nettlesere kan laste polyfills fra eksterne CDN-er; se krediteringene nederst.
 - **Språkvalg:** Grensesnitt, fremdrift og lokale språkråd følger valgt kildespråk (norsk, svensk, finsk, engelsk eller nordsamisk). Gemini-genererte råd og merknader fra eksterne tjenester kan foreløpig ha et annet språk.
@@ -37,9 +37,9 @@ pytest
 
 Gemini-genererte råd og forklaringer direkte fra eksterne tjenester er ikke dekket av disse katalogene ennå.
 
-## Bruk Giellaverdde og DULKA som egne AI-skills
+## Bruk Giellaverdde og Dulka som egne AI-skills
 
-`skills/giellaverdde/` er en skill for nordsamisk språkvask, mens `skills/dulka/` er en skill for oversettelse. Begge kan gjenbrukes utenfor Jorgaleaddji. For oversettelse til nordsamisk trenger DULKA også Giellaverdde sine referansefiler. Jorgaleaddji leser filene direkte; andre AI-verktøy oppdager ikke nødvendigvis rotmappen `skills/` automatisk, så installer eller kopier begge skillene til verktøyets støttede plassering.
+`skills/giellaverdde/` er en skill for nordsamisk språkvask, mens `skills/dulka/` er en skill for oversettelse. Begge kan gjenbrukes utenfor Jorgaleaddji. For oversettelse til nordsamisk trenger Dulka også Giellaverdde sine referansefiler. Jorgaleaddji leser filene direkte; andre AI-verktøy oppdager ikke nødvendigvis rotmappen `skills/` automatisk, så installer eller kopier begge skillene til verktøyets støttede plassering.
 
 ### Claude Code
 
