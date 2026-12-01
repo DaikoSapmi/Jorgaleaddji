@@ -16,7 +16,7 @@ from fastapi.testclient import TestClient
 class TestJorgaleaddjiCore(unittest.TestCase):
     def test_stream_lifespan_writes_diagnostic_log(self):
         async def handler(request):
-            if "/grammar/" in str(request.url):
+            if "/speller/" in str(request.url):
                 raise httpx.ReadTimeout("private-service-detail", request=request)
             return httpx.Response(200, json={"results": []}, request=request)
 
@@ -39,9 +39,11 @@ class TestJorgaleaddjiCore(unittest.TestCase):
             with open(os.path.join(directory, "diagnostics.log"), encoding="utf-8") as log:
                 lines = [json.loads(line.split(" ", 2)[2]) for line in log]
         self.assertEqual(len({entry["request_id"] for entry in lines}), 1)
-        errors = [entry for entry in lines if entry["event"] == "divvun_grammar_error"]
-        self.assertEqual({entry["stage"] for entry in errors}, {"initial", "final"})
-        self.assertTrue(all(entry["category"] == "timeout" and entry["part"] == 1 for entry in errors))
+        errors = [entry for entry in lines if entry["event"] == "divvun_speller_error"]
+        self.assertEqual(len(errors), 1)
+        self.assertEqual(errors[0]["category"], "ReadTimeout")
+        self.assertTrue(any(entry.get("step") == "speller" for entry in lines))
+        self.assertFalse(any("grammar" in entry["event"] for entry in lines))
         self.assertEqual(lines[-1]["outcome"], "completed")
         self.assertNotIn("private", json.dumps(lines))
 
@@ -122,7 +124,7 @@ class TestJorgaleaddjiCore(unittest.TestCase):
     def test_server_messages_cover_all_languages(self):
         self.assertTrue(all(len(messages) == len(main.UI_LANGUAGES) for messages in main.SERVER_MESSAGES.values()))
         for language in main.UI_LANGUAGES:
-            self.assertIn("Test", main.ui_message(language, "step1_translation", language="Test"))
+            self.assertIn("DULKA", main.ui_message(language, "step1_dulka", language="Test"))
 
     def test_ui_catalogs_have_matching_keys_and_placeholders(self):
         path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static", "ui-strings.js")
@@ -239,6 +241,8 @@ class TestJorgaleaddjiCore(unittest.TestCase):
         fin_inst = main.build_system_instruction("fin")
         self.assertIn("fra finsk til nordsamisk", fin_inst)
         self.assertIn("hallitus", fin_inst)
+        self.assertIn("# ROLLE: OVERSETTER OG SPRÅKKONSULENT", fin_inst)
+        self.assertIn("DULKA", fin_inst)
 
     def test_frontend_dom_ids_match_between_html_and_js(self):
         base_dir = os.path.dirname(os.path.abspath(__file__))
@@ -294,8 +298,7 @@ class TestAsyncPipeline(unittest.IsolatedAsyncioTestCase):
                     patch("main.fetch_available_gemini_models", new=AsyncMock()) as discovery,
                 ):
                     result = await main.call_gemini_refiner(
-                        source_text="Sámi teaksta", tartu_draft=None, divvun_corrected=None,
-                        divvun_errs=[], local_tips=[], override_key="test-key",
+                        source_text="Sámi teaksta", override_key="test-key",
                         override_model=selected, source_lang="sme",
                     )
                 self.assertEqual(
@@ -320,12 +323,11 @@ class TestAsyncPipeline(unittest.IsolatedAsyncioTestCase):
                 "used_model": "gemini-4-hydrogen",
             }
 
-        async def fake_grammar(text):
-            return {"errs": [{"start_index": 0, "end_index": 4, "error_text": text[:4], "suggestions": []}]}
-
         with (
-            patch("main.call_divvun_grammar", new=AsyncMock(side_effect=fake_grammar)),
-            patch("main.call_divvun_speller", new=AsyncMock(return_value=[])),
+            patch("main.call_divvun_grammar", new=AsyncMock()) as grammar,
+            patch("main.call_divvun_speller", new=AsyncMock(side_effect=lambda text: [
+                {"start_index": 0, "end_index": 4, "error_text": text[:4], "suggestions": [], "source": "speller"}
+            ])),
             patch("main.call_gemini_refiner", new=AsyncMock(side_effect=fake_refiner)) as refiner,
         ):
             events = [event async for event in main.run_translation_pipeline_events(req)]
@@ -335,6 +337,7 @@ class TestAsyncPipeline(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(result["result_incomplete"])
         self.assertGreater(refiner.await_count, 1)
         self.assertTrue(all(len(call.kwargs["source_text"]) <= main.PIPELINE_CHUNK_SIZE for call in refiner.await_args_list))
+        grammar.assert_not_awaited()
         for error in result["final_divvun_errors"]:
             self.assertEqual(source[error["start_index"]:error["end_index"]], error["error_text"])
         progress = [event for event in events if event["type"] == "progress"]
@@ -375,24 +378,23 @@ class TestAsyncPipeline(unittest.IsolatedAsyncioTestCase):
         ))
         with patch("main.genai.Client", return_value=fake_client):
             result = await main.call_gemini_refiner(
-                source_text="original", tartu_draft="original", divvun_corrected="original",
-                divvun_errs=[], local_tips=[], override_key="test-key", source_lang="sme",
+                source_text="original", override_key="test-key", source_lang="sme",
             )
         self.assertFalse(result["llm_active"])
         self.assertEqual(result["final_translation"], "original")
         self.assertTrue(any("incomplete" in translations["eng"] for translations in result["improvement_translations"].values()))
 
-    async def test_divvun_failures_are_reported_instead_of_clean_check(self):
+    async def test_speller_failure_is_reported_as_incomplete(self):
         req = main.TranslateRequest(text="Sámi teaksta", source_lang="sme", use_llm=False)
         with (
-            patch("main.call_divvun_grammar", new=AsyncMock(return_value={"errs": [], "api_error": "HTTP 413"})),
+            patch("main.call_divvun_grammar", new=AsyncMock()) as grammar,
             patch("main.call_divvun_speller", new=AsyncMock(side_effect=main.DivvunSpellerError("HTTP 503"))),
         ):
             events = [event async for event in main.run_translation_pipeline_events(req)]
         result = events[-1]["data"]
+        grammar.assert_not_awaited()
         self.assertTrue(result["divvun_check_incomplete"])
         self.assertEqual(result["step3_final_text"], req.text)
-        self.assertTrue(any("HTTP 413" in message for message in result["step3_improvements"]))
         self.assertTrue(any("HTTP 503" in message for message in result["step3_improvements"]))
 
     async def test_divvun_http_failures_keep_the_status_code(self):
@@ -435,36 +437,24 @@ class TestAsyncPipeline(unittest.IsolatedAsyncioTestCase):
             "current": 2, "total": 3, "error": "timeout after 20 seconds",
         }])
 
-    async def test_translation_finishes_and_reports_only_failed_grammar_parts(self):
+    async def test_translation_skips_grammar_and_reports_speller_failure(self):
         text = ("sámi orð " * 300).strip()
         request = main.TranslateRequest(text=text, source_lang="sme", use_llm=False)
-        grammar_calls = 0
-
-        async def grammar(part):
-            nonlocal grammar_calls
-            grammar_calls += 1
-            if grammar_calls <= 3:
-                return {"errs": []}
-            if grammar_calls == 5:
-                return {"errs": [], "api_error": "timeout after 20 seconds"}
-            return {"errs": [{
-                "start_index": 0, "end_index": 4, "error_text": part[:4],
-                "suggestions": [],
-            }]}
-
         with (
-            patch("main.call_divvun_grammar", new=AsyncMock(side_effect=grammar)),
-            patch("main.call_divvun_speller", new=AsyncMock(return_value=[])),
+            patch("main.call_divvun_grammar", new=AsyncMock()) as grammar,
+            patch("main.call_divvun_speller", new=AsyncMock(
+                side_effect=main.DivvunSpellerError("timeout after 20 seconds")
+            )),
         ):
             events = [event async for event in main.run_translation_pipeline_events(request)]
 
         result = events[-1]["data"]
         self.assertEqual(result["step3_final_text"], text)
         self.assertTrue(result["divvun_check_incomplete"])
-        self.assertEqual(len(result["final_divvun_errors"]), 2)
+        grammar.assert_not_awaited()
+        self.assertEqual(result["final_divvun_errors"], [])
         warning = result["divvun_warnings"][0]["nor"]
-        self.assertIn("del 2 av 3", warning)
-        self.assertIn("stavekontrollen kjøres separat", warning)
+        self.assertIn("timeout after 20 seconds", warning)
 
     async def test_persistent_diagnostics_omit_text_and_secrets(self):
         private_text = "private-example-text"
@@ -472,31 +462,37 @@ class TestAsyncPipeline(unittest.IsolatedAsyncioTestCase):
         req = main.TranslateRequest(
             text=private_text, api_key=private_key, source_lang="sme", use_llm=False,
         )
+
+        async def http_handler(request):
+            raise httpx.ReadTimeout(private_text + private_key, request=request)
+
+        @asynccontextmanager
+        async def borrow():
+            async with httpx.AsyncClient(transport=httpx.MockTransport(http_handler)) as client:
+                yield client
+
         with tempfile.TemporaryDirectory() as directory:
             with patch.dict(os.environ, {"JORGALEADDJI_LOG_DIR": directory}):
-                handler = main.configure_diagnostic_file()
+                log_handler = main.configure_diagnostic_file()
             try:
                 with (
-                    patch("main.call_divvun_grammar", new=AsyncMock(
-                        return_value={"errs": [], "api_error": private_text + private_key}
-                    )),
-                    patch("main.call_divvun_speller", new=AsyncMock(return_value=[])),
+                    patch("main.borrow_http_client", borrow),
                 ):
                     response = await main.translate_pipeline_stream(req)
                     events = [json.loads(chunk) async for chunk in response.body_iterator]
                 self.assertEqual(events[-1]["type"], "result")
-                handler.flush()
+                log_handler.flush()
                 with open(os.path.join(directory, "diagnostics.log"), encoding="utf-8") as log:
                     contents = log.read()
                 self.assertNotIn(private_text, contents)
                 self.assertNotIn(private_key, contents)
                 self.assertIn('"event": "start"', contents)
-                self.assertIn('"event": "divvun_grammar_part_incomplete"', contents)
+                self.assertIn('"event": "divvun_speller_error"', contents)
                 self.assertIn('"divvun_incomplete": true', contents)
                 self.assertIn('"outcome": "completed"', contents)
             finally:
-                main.diagnostic_logger.removeHandler(handler)
-                handler.close()
+                main.diagnostic_logger.removeHandler(log_handler)
+                log_handler.close()
 
     async def test_partial_tartu_failure_does_not_mix_source_into_translation(self):
         @asynccontextmanager
@@ -516,30 +512,27 @@ class TestAsyncPipeline(unittest.IsolatedAsyncioTestCase):
         text = ("sámi teaksta\n\n" * 700) + "loahppa"
         request = main.ProofreadRequest(text=text, source_lang="eng")
 
-        async def grammar(chunk):
-            return {"errs": [{"start_index": 0, "end_index": 4, "error_text": chunk[:4]}]}
-
         with (
-            patch("main.call_divvun_grammar", new=AsyncMock(side_effect=grammar)) as grammar_mock,
+            patch("main.call_divvun_grammar", new=AsyncMock()) as grammar_mock,
             patch("main.call_divvun_speller", new=AsyncMock(side_effect=main.DivvunSpellerError("HTTP 413"))),
         ):
             result = await main.proofread_only(request)
-        self.assertGreater(grammar_mock.await_count, 1)
+        grammar_mock.assert_not_awaited()
         self.assertTrue(result["divvun_check_incomplete"])
         self.assertIn("HTTP 413", result["warnings"][0])
-        for error in result["errs"]:
-            self.assertEqual(text[error["start_index"]:error["end_index"]], error["error_text"])
+        self.assertEqual(result["errs"], [])
 
     async def test_proofread_uses_requested_language_and_accepts_alias(self):
         req = main.ProofreadRequest(text="25%", source_lang="en")
         with (
-            patch("main.call_divvun_grammar", new=AsyncMock(return_value={"errs": []})),
+            patch("main.call_divvun_grammar", new=AsyncMock()) as grammar,
             patch("main.call_divvun_speller", new=AsyncMock(return_value=[{
                 "error_text": "25%", "start_index": 0, "end_index": 3,
                 "source": "speller", "suggestions": [],
             }])),
         ):
             result = await main.proofread_only(req)
+        grammar.assert_not_awaited()
         self.assertIn("space", result["language_tips"][0]["message"])
         self.assertEqual(result["errs"][0]["title"], "Spelling error (Divvun Speller)")
         self.assertEqual(result["errs"][0]["translations"]["swe"]["title"], "Stavfel (Divvun Speller)")
@@ -559,54 +552,45 @@ class TestAsyncPipeline(unittest.IsolatedAsyncioTestCase):
         self.assertIn("disabled", result["improvement_translations"][notice]["eng"])
         self.assertIn("gaska", result["language_tips"][0]["message"])
 
-    async def test_translated_tartu_draft_gets_localized_tips(self):
-        req = main.TranslateRequest(text="Hello", source_lang="eng", use_llm=False)
+    async def test_dulka_translates_source_without_tartu_or_grammar(self):
+        req = main.TranslateRequest(text="Hello", source_lang="eng", use_llm=True)
         with (
-            patch("main.call_tartu_mt", new=AsyncMock(return_value="25%")) as tartu,
-            patch("main.call_divvun_grammar", new=AsyncMock(return_value={"errs": []})),
+            patch("main.call_tartu_mt", new=AsyncMock()) as tartu,
+            patch("main.call_divvun_grammar", new=AsyncMock()) as grammar,
             patch("main.call_divvun_speller", new=AsyncMock(return_value=[])),
+            patch("main.call_gemini_refiner", new=AsyncMock(return_value={
+                "final_translation": "25%",
+                "improvements": [],
+                "llm_active": True,
+                "used_model": "gemini-4-hydrogen",
+            })) as refiner,
         ):
             events = [event async for event in main.run_translation_pipeline_events(req)]
-        tartu.assert_awaited_once_with("Hello", src="eng", tgt="sme")
+        tartu.assert_not_awaited()
+        grammar.assert_not_awaited()
+        self.assertNotIn("tartu_draft", refiner.await_args.kwargs)
         self.assertIn("Step 1", events[0]["title"])
         self.assertEqual(events[-1]["data"]["step3_final_text"], "25%")
         self.assertIn("space", events[-1]["data"]["language_tips"][0]["message"])
 
-    async def test_final_divvun_check_never_applies_suggestions_after_gemini(self):
+    async def test_pipeline_runs_only_divvun_speller_after_gemini(self):
         req = main.TranslateRequest(
             text="Original source",
             source_lang="sme",
             use_llm=True,
-            auto_apply_divvun=True,
         )
-        initial_error = {
-            "error_text": "oldword",
-            "start_index": 0,
-            "end_index": 7,
-            "suggestions": ["oldfix"],
-        }
-        final_error = {
-            "error_text": "geminiword",
-            "start_index": 0,
-            "end_index": 10,
-            "suggestions": ["divvunfix"],
-        }
         spell_error = {
             "error_text": "otherword",
-            "start_index": 11,
-            "end_index": 20,
+            "start_index": 0,
+            "end_index": 9,
             "suggestions": ["spellfix"],
             "source": "speller",
         }
 
         with (
-            patch("main.call_divvun_grammar", new=AsyncMock(side_effect=[
-                {"errs": [initial_error]},
-                {"errs": [final_error]},
-            ])),
-            patch("main.apply_divvun_suggestions", return_value="initially corrected") as apply_suggestions,
+            patch("main.call_divvun_grammar", new=AsyncMock()) as grammar,
             patch("main.call_gemini_refiner", new=AsyncMock(return_value={
-                "final_translation": "geminiword otherword",
+                "final_translation": "otherword",
                 "improvements": [],
                 "llm_active": True,
                 "used_model": "gemini-4-hydrogen",
@@ -616,28 +600,23 @@ class TestAsyncPipeline(unittest.IsolatedAsyncioTestCase):
             events = [event async for event in main.run_translation_pipeline_events(req)]
 
         data = events[-1]["data"]
-        self.assertEqual(data["step3_final_text"], "geminiword otherword")
-        self.assertEqual(apply_suggestions.call_count, 1)
-        self.assertEqual(
-            {error["source"] for error in data["final_divvun_errors"]},
-            {"grammar", "speller"},
-        )
-        grammar_result = next(error for error in data["final_divvun_errors"] if error["source"] == "grammar")
-        self.assertEqual(grammar_result["suggestions"], ["divvunfix"])
+        self.assertEqual(data["step3_final_text"], "otherword")
+        grammar.assert_not_awaited()
+        self.assertEqual({error["source"] for error in data["final_divvun_errors"]}, {"speller"})
         speller_result = next(error for error in data["final_divvun_errors"] if error["source"] == "speller")
         self.assertEqual(speller_result["suggestions"], ["spellfix"])
 
-    async def test_tartu_failure_does_not_feed_source_text_into_divvun(self):
+    async def test_translation_uses_dulka_without_tartu_or_grammar(self):
         req = main.TranslateRequest(
             text="Länsstyrelsen har gett tillstånd.",
             source_lang="swe",
             use_llm=True,
-            auto_apply_divvun=True,
         )
 
         with (
-            patch("main.call_tartu_mt", new=AsyncMock(return_value=None)),
-            patch("main.call_divvun_grammar", new=AsyncMock(return_value={"errs": []})) as mock_divvun,
+            patch("main.call_tartu_mt", new=AsyncMock()) as tartu,
+            patch("main.call_divvun_grammar", new=AsyncMock()) as grammar,
+            patch("main.call_divvun_speller", new=AsyncMock(return_value=[])),
             patch(
                 "main.call_gemini_refiner",
                 new=AsyncMock(
@@ -651,77 +630,26 @@ class TestAsyncPipeline(unittest.IsolatedAsyncioTestCase):
             ),
         ):
             events = [ev async for ev in main.run_translation_pipeline_events(req)]
-            for ev in events:
-                if ev.get("type") == "progress":
-                    self.assertNotIn("&rarr;", ev["title"])
             result_ev = [e for e in events if e["type"] == "result"][0]["data"]
 
-            self.assertEqual(mock_divvun.call_count, 1)
-            mock_divvun.assert_called_once_with("Stáhtahálddašeaddji lea addán lobi.")
-            self.assertFalse(result_ev["step1_had_tartu"])
+            tartu.assert_not_awaited()
+            grammar.assert_not_awaited()
+            self.assertIn("DULKA", events[0]["title"])
             self.assertEqual(result_ev["step3_final_text"], "Stáhtahálddašeaddji lea addán lobi.")
 
-    async def test_settings_select_tartu_or_direct_gemini_and_skip_all_grammar(self):
-        for use_tartu, expected_draft in ((True, "Tartu draft"), (False, None)):
-            with self.subTest(use_tartu=use_tartu):
-                req = main.TranslateRequest(
-                    text="Source text",
-                    source_lang="eng",
-                    use_tartu=use_tartu,
-                    use_llm=True,
-                    auto_apply_divvun=False,
-                )
-                refiner = AsyncMock(return_value={
-                    "final_translation": "Gemini translation",
-                    "improvements": [],
-                    "llm_active": True,
-                    "used_model": "gemini-4-hydrogen",
-                })
-                with (
-                    patch("main.call_tartu_mt", new=AsyncMock(return_value="Tartu draft")) as tartu,
-                    patch("main.call_divvun_grammar", new=AsyncMock(return_value={"errs": []})) as grammar,
-                    patch("main.call_gemini_refiner", new=refiner),
-                    patch("main.call_divvun_speller", new=AsyncMock(return_value=[])) as speller,
-                ):
-                    events = [event async for event in main.run_translation_pipeline_events(req)]
-
-                if use_tartu:
-                    tartu.assert_awaited_once_with("Source text", src="eng", tgt="sme")
-                else:
-                    tartu.assert_not_awaited()
-                    self.assertIn("Gemini", events[0]["title"])
-                grammar.assert_not_awaited()
-                refiner.assert_awaited_once()
-                self.assertEqual(refiner.await_args.kwargs["tartu_draft"], expected_draft)
-                speller.assert_awaited_once_with("Gemini translation")
-                result = events[-1]["data"]
-                self.assertEqual(result["step1_had_tartu"], use_tartu)
-                self.assertEqual(result["step3_final_text"], "Gemini translation")
-                self.assertEqual(result["final_divvun_errors"], [])
-                self.assertFalse(result["divvun_check_incomplete"])
-
-    async def test_step4_skips_redundant_divvun_call_when_no_text_changed(self):
+    async def test_proofreading_skips_grammar_and_runs_speller(self):
         req = main.TranslateRequest(
             text="Mun deaivvadin Wartha ikte.",
             source_lang="sme",
             use_llm=False,
-            auto_apply_divvun=True,
         )
-        protected_err = {
-            "error_text": "Wartha",
-            "error_code": "typo",
-            "start_index": 15,
-            "end_index": 21,
-            "suggestions": ["Vártha"],
-        }
-
-        with patch(
-            "main.call_divvun_grammar",
-            new=AsyncMock(return_value={"errs": [protected_err]}),
-        ) as mock_divvun:
+        with (
+            patch("main.call_divvun_grammar", new=AsyncMock()) as grammar,
+            patch("main.call_divvun_speller", new=AsyncMock(return_value=[])) as speller,
+        ):
             await main.translate_pipeline(req)
-            # Trinn 2 (1 gang) + Trinn 4 første sjekk (1 gang) = 2 kall, IKKE et 3. kall siden teksten var uendret!
-            self.assertEqual(mock_divvun.call_count, 2)
+            grammar.assert_not_awaited()
+            speller.assert_awaited_once_with(req.text)
 
     async def test_gemini_refiner_falls_back_on_429_and_uses_interactions_api(self):
         quota_err = Exception("429 Resource Exhausted")
@@ -739,10 +667,6 @@ class TestAsyncPipeline(unittest.IsolatedAsyncioTestCase):
         with patch("main.genai.Client", return_value=fake_client) as client_constructor:
             res = await main.call_gemini_refiner(
                 source_text="Saken ble behandlet av kommunestyret.",
-                tartu_draft="Ášši meannuduvvui suohkanstivrras.",
-                divvun_corrected="Ášši meannuduvvui suohkanstivrras.",
-                divvun_errs=[],
-                local_tips=[],
                 override_key="test_valid_key_12345",
                 override_model="gemini-4-argon",
                 source_lang="nor",

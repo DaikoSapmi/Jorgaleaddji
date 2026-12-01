@@ -231,6 +231,9 @@ GIELLAVERDDE_SKILL_DIR = os.path.join(
     os.path.dirname(os.path.abspath(__file__)), "skills", "giellaverdde"
 )
 GIELLAVERDDE_REFS_DIR = os.path.join(GIELLAVERDDE_SKILL_DIR, "references")
+DULKA_SKILL_PATH = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), "skills", "dulka", "SKILL.md"
+)
 
 with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "static", "tips.json"), encoding="utf-8") as fh:
     TIP_TRANSLATIONS = json.load(fh)
@@ -326,11 +329,11 @@ def load_giellaverdde_skill_core() -> str:
     available_refs = ", ".join(list_giellaverdde_references())
     adapter_note = f"""
 # TILPASNING TIL PIPELINE-FORMAT (VIKTIG)
-1. Du kjører som en integrert del av oversettelses- og korrekturpipelinen **etter første Divvun-sjekk**.
-2. I stedet for å bare skrive en separat rapport i Markdown-formatet over, skal du **direkte anvende** alle relevante regler fra `giellaverdde`-skillen og `references/`-filene for å produsere den ferdige, korrigerte og språkvaskede nordsamiske teksten i JSON-feltet `"final_translation"`.
-3. Ta med ALLE avsnitt, overskrifter, sitater, tall og fakta fra kildeteksten med nøyaktig samme avsnittsinndeling. Sitater beskyttes mot omskriving (bortsett fra rene stavefeil).
-4. **Progressive Disclosure via verktøy:** Når du har tilgang til verktøyet `read_giellaverdde_reference`, slå opp de relevante filene i `references/` (tilgjengelige: {available_refs}) før du leverer det endelige svaret – spesielt ved spørsmål om tegnsetting/tall/forkortelser (`02-riektacallinravvagat.md`), syntaks/`su` vs. `iežas`/tallord (`03-syntaksa-ja-kongrueansa.md`), verb/kasus (`06-vearbbat.md`) eller avledning (`09-suorggideapmi.md`).
-5. I JSON-feltet `"improvements"` skal du gi korte, konkrete punkter på **norsk** som gjengir hvilke råd, rettskrivingsregler og `references/`-filer fra `giellaverdde` du fulgte og rettet etter.
+1. Du kjører i Jorgaleaddji ved korrektur av en innsendt nordsamisk tekst, uten en innledende Divvun-grammatikkontroll.
+2. Bruk `giellaverdde`-reglene til å produsere den ferdige, korrigerte nordsamiske teksten i JSON-feltet `"final_translation"`.
+3. Bevar alle avsnitt, overskrifter, sitater, tall og fakta med samme avsnittsinndeling. Ikke legg til nytt innhold.
+4. **Progressive Disclosure via verktøy:** Når du har tilgang til verktøyet `read_giellaverdde_reference`, slå opp relevante filer (tilgjengelige: {available_refs}) før du leverer endelig svar.
+5. I `"improvements"` skal du gi korte, konkrete punkter på norsk som beskriver rådene og `references/`-filene du fulgte.
 """.strip()
 
     parts = [skill_text]
@@ -338,6 +341,22 @@ def load_giellaverdde_skill_core() -> str:
         parts.append("# LASTET REFERANSE (BAJIMUS VÁLDI): 01-nrk-standarda.md\n\n" + nrk_std_text)
     parts.append(adapter_note)
     return "\n\n---\n\n".join(parts)
+
+
+def load_dulka_skill_core() -> str:
+    """Laster oversettelsesskillen DULKA som systeminstruks for appens Gemini-kall."""
+    if not os.path.isfile(DULKA_SKILL_PATH):
+        raise RuntimeError(f"Fant ikke DULKA-skillen på {DULKA_SKILL_PATH}.")
+    with open(DULKA_SKILL_PATH, "r", encoding="utf-8") as fh:
+        skill_text = _strip_yaml_frontmatter(fh.read()).strip()
+    available_refs = ", ".join(list_giellaverdde_references())
+    adapter_note = f"""
+# TILPASNING TIL JORGALEADDJI
+Appen oppgir kildespråket eksplisitt og målspråket er alltid nordsamisk. Oversett hele kildeteksten til nordsamisk; følg DULKA-flyten og bruk `giellaverdde`-referansene som angitt. Ikke spør om målspråk eller bruk TartuNLP-/Divvun-grammatikkresultater, fordi de ikke er del av denne arbeidsflyten.
+Bruk verktøyet `read_giellaverdde_reference` for relevante oppslagsfiler (tilgjengelig: {available_refs}).
+Returner gyldig JSON med nøklene `"final_translation"` og `"improvements"`; sistnevnte skal være korte, konkrete punkter på norsk.
+""".strip()
+    return f"{skill_text}\n\n---\n\n{adapter_note}"
 
 
 READ_GIELLAVERDDE_TOOL = {
@@ -414,7 +433,10 @@ def build_system_instruction(
     glossary: Optional[str] = None,
 ) -> str:
     role_intro = SOURCE_SPECIFIC_GUIDANCE.get(source_lang, SOURCE_SPECIFIC_GUIDANCE["nor"])
-    skill_core = load_giellaverdde_skill_core()
+    skill_core = (
+        load_giellaverdde_skill_core()
+        if source_lang == "sme" else load_dulka_skill_core()
+    )
     parts = [role_intro, "", skill_core]
     glossary_entries = parse_glossary(glossary)
     if glossary_entries:
@@ -440,9 +462,7 @@ class RefinementSchema(BaseModel):
 class TranslateRequest(BaseModel):
     text: str = Field(..., min_length=1, max_length=50_000)
     source_lang: str = Field(default="nor")
-    use_tartu: bool = True
     use_llm: bool = True
-    auto_apply_divvun: bool = True
     api_key: Optional[str] = Field(default=None, max_length=256)
     model: Optional[str] = Field(default=None, max_length=128)
     thinking_level: Literal["low", "medium", "high"] = "medium"
@@ -1149,79 +1169,27 @@ def _classify_gemini_exception(exc: Exception) -> Tuple[Optional[int], bool]:
     return None, False
 
 
-def _build_refiner_user_prompt(
-    source_text: str,
-    tartu_draft: Optional[str],
-    divvun_corrected: Optional[str],
-    compact_errs: list,
-    local_tips: list,
-    source_lang: str,
-) -> str:
+def _build_refiner_user_prompt(source_text: str, source_lang: str) -> str:
     if source_lang == "sme":
         return f"""NORDSAMISK KILDETEKST SOM SKAL SPRÅKVASKES OG KORRIGERES:
 {source_text}
 
-UTKAST ETTER FØRSTE DIVVUN-KORREKTUR:
-{divvun_corrected or source_text}
-
-DIVVUN FEILRAPPORT (utvalg):
-{json.dumps(compact_errs, ensure_ascii=False)}
-
-AUTOMATISKE SPRÅKVARSLER (Giellagiehtagirji & Riektačállinrávvagat):
-{json.dumps(local_tips, ensure_ascii=False)}
-
-Oppgave:
-1. Gjennomfør en grundig, men skånsom språkvask og korrektur av den nordsamiske kildeteksten som Giellaverdde (etter `giellaverdde`-skillen).
-2. Slå ved behov opp relevante fagfiler i `references/` med `read_giellaverdde_reference` (f.eks. ved passiv/aktiv, `su` vs. `iežas`, tallbøying, sammensatte ord, tegnsetting eller kasusstyring) og rett teksten i henhold til rådene.
-3. Bevar tekstens opprinnelige mening, tone, sitater og eksakte avsnittsinndeling – ikke utelat avsnitt og ikke legg til nytt innhold.
-4. Returner gyldig JSON med nøklene `"final_translation"` og `"improvements"` (korte punkter på norsk som gjengir hvilke råd og `references/`-regler fra `giellaverdde` du fulgte)."""
+Gjennomfør en grundig, men skånsom språkvask etter Giellaverdde. Bevar skribentens mening, tone, sitater og avsnittsinndeling. Slå opp relevante referanser med `read_giellaverdde_reference` før du svarer.
+Returner gyldig JSON med nøklene `"final_translation"` og `"improvements"` (korte punkter på norsk)."""
 
     lang_cfg = SOURCE_LANGUAGES.get(source_lang, SOURCE_LANGUAGES["nor"])
     lang_label = str(lang_cfg["label_no"]).lower()
     source_heading = str(lang_cfg["source_heading"])
 
-    if tartu_draft:
-        draft_section = f"""RÅOVERSETTELSE FRA TARTUNLP ({lang_cfg['label_no']} → Nordsamisk):
-{tartu_draft}
-
-ETTER FØRSTE DIVVUN-KORREKTUR:
-{divvun_corrected or tartu_draft}
-
-DIVVUN FEILRAPPORT (utvalg):
-{json.dumps(compact_errs, ensure_ascii=False)}
-
-AUTOMATISKE SPRÅKVARSLER:
-{json.dumps(local_tips, ensure_ascii=False)}"""
-        draft_hint = (
-            "Bruk TartuNLP- og Divvun-utkastet som morfologisk hjelp der det treffer godt, "
-            "men skriv fritt om til naturlig, idiomatisk nordsamisk for å unngå ord-for-ord-oversettelse, passivsyke og substantivsyke."
-        )
-    else:
-        draft_section = (
-            "Ingen råoversettelse fra TartuNLP er vedlagt. "
-            "Oversett direkte fra kildeteksten til idiomatisk nordsamisk."
-        )
-        draft_hint = (
-            "Oversett direkte til naturlig, idiomatisk nordsamisk uten kalkering av kildespråkets syntaks."
-        )
-
     return f"""{source_heading} (ALLE avsnitt, overskrifter og sitater skal oversettes til nordsamisk):
 {source_text}
 
-{draft_section}
-
-Oppgave:
-1. Lag en presis, naturlig og idiomatisk nordsamisk oversettelse av HELE den {lang_label}e kildeteksten med nøyaktig samme avsnittsinndeling.
-2. {draft_hint} Slå opp relevante fagfiler i `giellaverdde`-skillens `references/` med `read_giellaverdde_reference` ved behov, og rett i henhold til rådene derfra (med `01-nrk-standarda.md` som øverste myndighet).
-3. Returner gyldig JSON med nøklene `"final_translation"` og `"improvements"` (korte punkter på norsk som gjengir hvilke råd og `references/`-regler fra `giellaverdde` som ble fulgt)."""
+Oversett HELE den {lang_label}e kildeteksten til naturlig, idiomatisk nordsamisk etter DULKA-skillen. Bevar fakta, sitater og nøyaktig avsnittsinndeling. Slå opp relevante giellaverdde-referanser før du leverer svaret.
+Returner gyldig JSON med nøklene `"final_translation"` og `"improvements"` (korte punkter på norsk)."""
 
 
 async def call_gemini_refiner(
     source_text: str,
-    tartu_draft: Optional[str],
-    divvun_corrected: Optional[str],
-    divvun_errs: list,
-    local_tips: list,
     override_key: Optional[str] = None,
     override_model: Optional[str] = None,
     source_lang: str = "nor",
@@ -1231,7 +1199,7 @@ async def call_gemini_refiner(
     """Trinn 3: Oversetter / språkvasker til nordsamisk via Google GenAI Interactions API (Gemini 4)."""
     active_key = (override_key or GEMINI_API_KEY).strip()
     requested_model, deprecation_note = normalize_gemini_model(override_model, source_lang)
-    fallback_text = divvun_corrected or tartu_draft or (source_text if source_lang == "sme" else "")
+    fallback_text = source_text if source_lang == "sme" else ""
 
     if not active_key or active_key == PLACEHOLDER_KEY:
         result = {
@@ -1243,23 +1211,7 @@ async def call_gemini_refiner(
         add_local_improvement(result, source_lang, "missing_key_fallback" if fallback_text else "missing_key_no_fallback")
         return result
 
-    compact_errs = [
-        {
-            "error_text": e.get("error_text"),
-            "title": e.get("title"),
-            "suggestions": (e.get("suggestions") or [])[:3],
-        }
-        for e in divvun_errs[:40]
-    ]
-
-    user_prompt = _build_refiner_user_prompt(
-        source_text=source_text,
-        tartu_draft=tartu_draft,
-        divvun_corrected=divvun_corrected,
-        compact_errs=compact_errs,
-        local_tips=[{k: v for k, v in tip.items() if k != "translations"} for tip in local_tips],
-        source_lang=source_lang,
-    )
+    user_prompt = _build_refiner_user_prompt(source_text=source_text, source_lang=source_lang)
     system_instruction = build_system_instruction(source_lang=source_lang, glossary=glossary)
 
     fallback_candidates = [
@@ -1446,80 +1398,18 @@ async def _run_single_pipeline_events(
     is_sami_source = src_lang == "sme"
     effective_key = (req.api_key or header_api_key or GEMINI_API_KEY).strip() or None
 
-    use_tartu = req.use_tartu and not is_sami_source
-    # Trinn 1: TartuNLP eller direkte Gemini-oversettelse
+    # Trinn 1: DULKA oversetter, eller Giellaverdde språkvasker samisk kildetekst.
     yield progress_event(
-        src_lang, 1, 20,
-        "step1_sami" if is_sami_source else (
-            "step1_translation" if use_tartu else "step1_gemini_translation"
-        ),
-        "step1_sami_detail" if is_sami_source else (
-            "step1_detail" if use_tartu else "step1_gemini_detail"
-        ),
+        src_lang, 1, 20, "step1_sami" if is_sami_source else "step1_dulka",
+        "step1_sami_detail" if is_sami_source else "step1_dulka_detail",
         language={"nor": "Norsk", "swe": "Svenska", "fin": "Suomi", "eng": "English"}.get(src_lang, ""),
     )
 
-    if is_sami_source:
-        tartu_raw: Optional[str] = req.text
-        tartu_display = req.text
-    elif use_tartu:
-        async with diagnostic_step("tartu"):
-            tartu_raw = await call_tartu_mt(req.text, src=src_lang, tgt="sme")
-        tartu_display = (
-            tartu_raw
-            if tartu_raw is not None
-            else ui_message(src_lang, "no_tartu")
-        )
-    else:
-        tartu_raw = None
-        tartu_display = ui_message(src_lang, "tartu_skipped")
-
-    # Trinn 2: Divvun 1. runde (kjøres KUN når vi faktisk har samisk tekst å sjekke!)
-    yield progress_event(
-        src_lang, 2, 40, "step2",
-        "step2_detail"
-        if tartu_raw is not None and req.auto_apply_divvun
-        else "step2_skipped",
-    )
-
-    divvun_initial = {"errs": [], "api_errors": []}
-    if tartu_raw is not None:
-        if req.auto_apply_divvun:
-            async with diagnostic_step("divvun_initial"):
-                divvun_initial = await call_divvun_grammar_chunked(tartu_raw, stage="initial")
-        initial_errs = divvun_initial.get("errs", [])
-        divvun_pre_corrected: Optional[str] = tartu_raw
-        if req.auto_apply_divvun:
-            divvun_pre_corrected = apply_divvun_suggestions(
-                tartu_raw,
-                initial_errs,
-                protect_proper_nouns=True,
-                source_text="" if is_sami_source else req.text,
-            )
-        local_tips = local_heuristic_checks(
-            "" if is_sami_source else req.text,
-            divvun_pre_corrected or "",
-            src_lang,
-        )
-    else:
-        initial_errs = []
-        divvun_pre_corrected = None
-        local_tips = []
-
-    # Trinn 3: Gemini 4 Språkvask / Oversettelse
     if req.use_llm:
         chosen_model, _ = normalize_gemini_model(req.model)
-        yield progress_event(
-            src_lang, 3, 70, "step3_sami" if is_sami_source else "step3_translation",
-            "step3_sami_detail" if is_sami_source else "step3_detail", model=chosen_model,
-        )
         async with diagnostic_step("gemini"):
             llm_result = await call_gemini_refiner(
                 source_text=req.text,
-                tartu_draft=tartu_raw,
-                divvun_corrected=divvun_pre_corrected,
-                divvun_errs=initial_errs,
-                local_tips=local_tips,
                 override_key=effective_key,
                 override_model=req.model,
                 source_lang=src_lang,
@@ -1527,72 +1417,37 @@ async def _run_single_pipeline_events(
                 glossary=req.glossary,
             )
     else:
-        if divvun_pre_corrected is None and not is_sami_source:
-            llm_result = {
-                "final_translation": "",
-                "improvements": [],
-                "llm_active": False,
-                "used_model": None,
-            }
-            add_local_improvement(llm_result, src_lang, "no_translation")
-        else:
-            llm_result = {
-                "final_translation": divvun_pre_corrected or req.text,
-                "improvements": [],
-                "llm_active": False,
-                "used_model": None,
-            }
-            add_local_improvement(llm_result, src_lang, "gemini_off")
+        llm_result = {
+            "final_translation": req.text if is_sami_source else "",
+            "improvements": [],
+            "llm_active": False,
+            "used_model": None,
+        }
+        add_local_improvement(llm_result, src_lang, "gemini_off")
 
     gemini_text = llm_result.get("final_translation") or ""
     llm_succeeded = bool(llm_result.get("llm_active", False))
-    if use_tartu and tartu_raw is None:
-        add_local_improvement(llm_result, src_lang, "no_tartu")
 
-    # Trinn 4: Sluttkontroll med Divvun
+    # Trinn 2: Bare stavekontroll fra Divvun; grammatikkontroll brukes ikke.
     yield progress_event(
-        src_lang, 4, 88, "step4",
-        "step4_detail" if req.auto_apply_divvun else "step4_spell_only",
+        src_lang, 2, 88, "step2", "step2_spell_only",
     )
 
     final_text = gemini_text
-    final_divvun = {"errs": [], "api_errors": []}
-    if req.auto_apply_divvun and final_text.strip():
-        async with diagnostic_step("divvun_final"):
-            final_divvun = await call_divvun_grammar_chunked(final_text, stage="final")
-    final_errs = final_divvun.get("errs", [])
+    speller_errs: List[dict] = []
+    speller_error = None
 
-    # Sluttkontrollen skal bare vise feil og foreslå rettinger; teksten endres ikke her.
-    # Divvun-forslag etter Gemini må være et eksplisitt valg fra brukeren.
-    # Siste ord-for-ord rettskrivingstest via Divvun Speller (/speller/se)
     try:
-        speller_errs = []
         if final_text.strip():
             async with diagnostic_step("speller"):
                 speller_errs = await call_divvun_speller(final_text)
-        speller_error = None
     except DivvunSpellerError as exc:
         speller_errs = []
         speller_error = str(exc)
     localize_speller_errors(speller_errs, src_lang)
-    merged_final_errs = merge_divvun_errors(final_errs, speller_errs)
+    merged_final_errs = merge_divvun_errors([], speller_errs)
     divvun_warnings: List[Dict[str, str]] = []
     context = pipeline_chunk
-    if tartu_raw is not None:
-        for failure in divvun_initial.get("api_errors", []):
-            divvun_warnings.append(add_divvun_chunk_notice(
-                llm_result, src_lang, "divvun_initial_chunk_error",
-                current=failure["current"], total=failure["total"],
-                context=pipeline_chunk,
-                error=failure["error"],
-            ))
-    for failure in final_divvun.get("api_errors", []):
-        divvun_warnings.append(add_divvun_chunk_notice(
-            llm_result, src_lang, "divvun_grammar_chunk_error",
-            current=failure["current"], total=failure["total"],
-            context=context,
-            error=failure["error"],
-        ))
     if speller_error:
         divvun_warnings.append(add_divvun_chunk_notice(
             llm_result, src_lang, "divvun_speller_error",
@@ -1606,28 +1461,11 @@ async def _run_single_pipeline_events(
         else []
     )
 
-    combined_tips = (
-        final_local_tips
-        if llm_succeeded
-        else (local_tips + [t for t in final_local_tips if t not in local_tips])
-    )
+    combined_tips = final_local_tips
 
     result_payload = {
         "source_text": req.text,
         "source_lang": src_lang,
-        "step1_tartu_raw": tartu_display,
-        "step1_raw_translations": (
-            {
-                language: ui_message(
-                    language, "tartu_skipped" if not req.use_tartu else "no_tartu"
-                )
-                for language in UI_LANGUAGES
-            }
-            if tartu_raw is None and not is_sami_source else {}
-        ),
-        "step1_had_tartu": tartu_raw is not None,
-        "step2_divvun_initial_errors": initial_errs,
-        "step2_divvun_corrected": divvun_pre_corrected or "",
         "step3_final_text": final_text,
         "step3_improvements": llm_result.get("improvements", []),
         "improvement_translations": llm_result.get("improvement_translations", {}),
@@ -1635,15 +1473,7 @@ async def _run_single_pipeline_events(
         "result_incomplete": (req.use_llm and not llm_succeeded) or not final_text.strip(),
         "used_model": llm_result.get("used_model"),
         "final_divvun_errors": merged_final_errs,
-        "divvun_check_incomplete": bool(
-            (
-                req.auto_apply_divvun
-                and (
-                    (tartu_raw is not None and divvun_initial.get("api_errors"))
-                    or final_divvun.get("api_errors")
-                )
-            ) or speller_error
-        ),
+        "divvun_check_incomplete": bool(speller_error),
         "divvun_warnings": divvun_warnings,
         "language_tips": combined_tips,
     }
@@ -1651,11 +1481,8 @@ async def _run_single_pipeline_events(
         "pipeline_part",
         part=pipeline_chunk[0] if pipeline_chunk else 1,
         total=pipeline_chunk[1] if pipeline_chunk else 1,
-        tartu_requested=use_tartu if not is_sami_source else None,
-        tartu_available=tartu_raw is not None if not is_sami_source else None,
         gemini_requested=req.use_llm,
         gemini_active=llm_succeeded,
-        divvun_grammar_enabled=req.auto_apply_divvun,
         result_incomplete=result_payload["result_incomplete"],
         divvun_incomplete=result_payload["divvun_check_incomplete"],
     )
@@ -1809,11 +1636,8 @@ async def run_translation_pipeline_events(
     first = results[0]
     merged = dict(first)
     merged["source_text"] = req.text
-    merged["step1_had_tartu"] = all(result["step1_had_tartu"] for result in results)
-    merged["step1_raw_translations"] = {}
     merged["step3_improvements"] = []
     merged["improvement_translations"] = {}
-    merged["step2_divvun_initial_errors"] = []
     merged["final_divvun_errors"] = []
     merged["divvun_warnings"] = []
     merged["language_tips"] = []
@@ -1823,10 +1647,7 @@ async def run_translation_pipeline_events(
     models = list(dict.fromkeys(result["used_model"] for result in results if result["used_model"]))
     merged["used_model"] = ", ".join(models) if models else None
     final_chunks: List[str] = []
-    raw_chunks: List[str] = []
-    corrected_chunks: List[str] = []
     final_offset = 0
-    raw_offset = 0
 
     for index, ((_, separator), result) in enumerate(zip(parts, results)):
         final_text = result["step3_final_text"]
@@ -1839,9 +1660,6 @@ async def run_translation_pipeline_events(
             merged["step3_improvements"].extend(notice["improvements"])
             merged["improvement_translations"].update(notice["improvement_translations"])
         final_chunks.append(final_text + separator)
-        raw_text = result["step1_tartu_raw"]
-        raw_chunks.append(raw_text + separator)
-        corrected_chunks.append(result["step2_divvun_corrected"] + separator)
         for error in result["final_divvun_errors"]:
             adjusted = dict(error)
             if isinstance(adjusted.get("start_index"), int):
@@ -1849,15 +1667,7 @@ async def run_translation_pipeline_events(
             if isinstance(adjusted.get("end_index"), int):
                 adjusted["end_index"] += final_offset
             merged["final_divvun_errors"].append(adjusted)
-        for error in result["step2_divvun_initial_errors"]:
-            adjusted = dict(error)
-            if isinstance(adjusted.get("start_index"), int):
-                adjusted["start_index"] += raw_offset
-            if isinstance(adjusted.get("end_index"), int):
-                adjusted["end_index"] += raw_offset
-            merged["step2_divvun_initial_errors"].append(adjusted)
         final_offset += len(final_text) + len(separator)
-        raw_offset += len(raw_text) + len(separator)
         merged["step3_improvements"].extend(result["step3_improvements"])
         merged["improvement_translations"].update(result["improvement_translations"])
         merged["divvun_warnings"].extend(result.get("divvun_warnings", []))
@@ -1865,8 +1675,6 @@ async def run_translation_pipeline_events(
             if tip not in merged["language_tips"]:
                 merged["language_tips"].append(tip)
 
-    merged["step1_tartu_raw"] = "".join(raw_chunks)
-    merged["step2_divvun_corrected"] = "".join(corrected_chunks)
     merged["step3_final_text"] = "".join(final_chunks)
     yield {"type": "result", "percent": 100, "data": merged}
 
@@ -1949,7 +1757,7 @@ async def translate_pipeline_stream(
 
 @app.post("/api/proofread")
 async def proofread_only(req: ProofreadRequest):
-    """Lar brukeren kjøre ren Divvun-korrektur + Speller (/speller/se) + språksjekk når de redigerer den samiske teksten manuelt."""
+    """Kontrollerer stavemåte med Divvun Speller og lokale språkråd."""
     if not req.text.strip():
         raise HTTPException(status_code=400, detail=ui_message(req.source_lang, "empty_text"))
     async with diagnostic_operation("proofread", len(req.text), req.source_lang):
@@ -1957,14 +1765,8 @@ async def proofread_only(req: ProofreadRequest):
 
 
 async def run_proofread(req: ProofreadRequest):
-    grammar_result = await call_divvun_grammar_chunked(req.text, stage="proofread")
     warnings: dict = {}
     divvun_warnings: List[Dict[str, str]] = []
-    for failure in grammar_result.get("api_errors", []):
-        divvun_warnings.append(add_divvun_chunk_notice(
-            warnings, req.source_lang, "divvun_grammar_chunk_error",
-            current=failure["current"], total=failure["total"], context=None, error=failure["error"],
-        ))
 
     speller_errs: List[dict] = []
     speller_parts = split_pipeline_text(req.text)
@@ -1988,7 +1790,7 @@ async def run_proofread(req: ProofreadRequest):
             speller_errs.append(adjusted)
         offset += len(text) + len(separator)
 
-    merged_errs = merge_divvun_errors(grammar_result.get("errs", []), speller_errs)
+    merged_errs = merge_divvun_errors([], speller_errs)
     tips = local_heuristic_checks("", req.text, req.source_lang)
     diagnostic_event("proofread_result", divvun_incomplete=bool(divvun_warnings),
                      warning_count=len(divvun_warnings))

@@ -1,14 +1,12 @@
 // Jorgaleaddji & Divvun Studio – Client Application
 
-import { UI_STRINGS } from './ui-strings.js?v=6';
+import { UI_STRINGS } from './ui-strings.js?v=7';
 
 const STORAGE_KEYS = {
   apiKey: 'sami_gemini_key',
   model: 'sami_gemini_model',
   thinking: 'sami_thinking_level',
   lang: 'sami_source_lang',
-  autoDivvun: 'sami_auto_divvun',
-  useTartu: 'sami_use_tartu',
   glossary: 'sami_glossary',
 };
 
@@ -96,8 +94,6 @@ const statusText = document.getElementById('statusText');
 const keyInput = document.getElementById('geminiKeyInput');
 const modelSelect = document.getElementById('geminiModel');
 const thinkingSelect = document.getElementById('thinkingLevel');
-const autoDivvunCheckbox = document.getElementById('autoApplyDivvun');
-const useTartuCheckbox = document.getElementById('useTartu');
 const glossaryInput = document.getElementById('glossaryInput');
 const badgeEl = document.getElementById('pipelineBadge');
 const headerModelBadge = document.getElementById('headerModelBadge');
@@ -160,12 +156,9 @@ function translateStaticUI() {
     '#keyHelpPrice': 'keyHelpPrice',
     '#keyHelpPriceLink': 'keyHelpPriceLink',
     '#keyHelpClose': 'close',
-    '#autoApplyDivvun + span': 'autoDivvun',
-    '#useTartu + span': 'useTartu',
     'label[for="glossaryInput"]': 'glossary',
     '#starterGlossaryBtn': 'starter',
     '#cancelBtn': 'cancel',
-    '#stepPill4': 'finalCheck',
     '.toolbar-caption': 'characters',
     'label[for="satniQueryInput"]': 'search',
     '#exampleBtn': 'example',
@@ -179,7 +172,6 @@ function translateStaticUI() {
     '#tabBtnDiff span:first-child': 'diffTab',
     '.guidelines-details summary span': 'guidelines',
     '#creditsToggle': 'credits',
-    '#creditTartu': 'creditTartu',
     '#creditDivvun': 'creditDivvun',
     '#creditGemini': 'creditGemini',
     '#creditSatni': 'creditSatni',
@@ -222,30 +214,17 @@ function translateStaticUI() {
 }
 
 function updateRawLabels(sourceLang) {
-  const isSami = sourceLang === 'sme';
-  const resultMatchesLanguage = lastResult?.source_lang === sourceLang;
-  const usedTartu = !isSami && (resultMatchesLanguage
-    ? lastResult.step1_had_tartu : useTartuCheckbox.checked);
-  document.getElementById('tabBtnTartuLabel').textContent = isSami
-    ? tr('originalText')
-    : usedTartu ? `${tr('rawDraft')} (TartuNLP ${sourceLang}→sme)` : tr('geminiDirectDraft');
-  document.getElementById('rawTabCaption').textContent = tr(
-    isSami ? 'originalCaption' : usedTartu ? 'rawCaption' : 'geminiDirectCaption'
-  );
-  if (lastResult?.step1_raw_translations?.[currentSourceLang]) {
-    document.getElementById('tartuRawBox').textContent = lastResult.step1_raw_translations[currentSourceLang];
-    document.getElementById('tartuRawBox').lang = LANG_UI[currentSourceLang].htmlLang;
-  } else {
-    document.getElementById('tartuRawBox').lang = 'se';
-  }
+  document.getElementById('tabBtnTartuLabel').textContent = tr('originalText');
+  document.getElementById('rawTabCaption').textContent = tr('sourceCaption');
+  document.getElementById('tartuRawBox').lang = LANG_UI[sourceLang].htmlLang;
 }
 
 function updateFirstStepPill(lang = currentSourceLang) {
   const stepPill1 = document.getElementById('stepPill1');
   if (!stepPill1) return;
   stepPill1.textContent = lang === 'sme'
-    ? tr('preparation')
-    : tr(useTartuCheckbox.checked ? 'tartuFirst' : 'geminiFirst');
+    ? tr('giellaverddeFirst')
+    : tr('dulkaFirst');
 }
 
 // --- Focusgroup & Scrollability Progressive Enhancement (per modern-web-guidance: tabs) ---
@@ -455,7 +434,7 @@ function setSourceLang(lang, persist = true) {
         ? `${tr('modelLabel')} ${lastResult.used_model}` : '';
       badgeEl.textContent = lastResult.llm_active
         ? `${lastResult.source_lang === 'sme' ? `${tr('washed')} ` : ''}${lastResult.used_model} + Divvun`
-        : lastResult.source_lang === 'sme' ? tr('onlyDivvun') : 'TartuNLP + Divvun';
+        : lastResult.source_lang === 'sme' ? tr('onlyDivvun') : tr('translationUnavailable');
     }
   }
   if (lastStatus) setStatus(lastStatus.key, lastStatus.params, lastStatus.suffix);
@@ -1120,12 +1099,12 @@ function displayFinalData(data) {
   targetEl.value = finalOut;
   updateCounts();
 
-  const rawText = data.step1_tartu_raw || '';
+  const rawText = data.source_text || '';
   document.getElementById('tartuRawBox').textContent = rawText;
   document.getElementById('pipelineDetails').hidden = false;
   updateRawLabels(data.source_lang);
 
-  lastDiffBaselineText = data.source_lang === 'sme' ? data.source_text || '' : rawText;
+  lastDiffBaselineText = data.source_lang === 'sme' ? data.source_text || '' : '';
   renderDiff(lastDiffBaselineText, finalOut);
 
   badgeEl.hidden = false;
@@ -1134,11 +1113,11 @@ function displayFinalData(data) {
 
   if (data.llm_active) {
     badgeEl.textContent = isSami
-      ? `${tr('washed')} ${data.used_model} + Divvun`
-      : `${data.used_model} + Divvun`;
+      ? `${tr('washed')} ${data.used_model} + Divvun Speller`
+      : `${data.used_model} + Divvun Speller`;
     badgeEl.classList.add('is-llm');
   } else {
-    badgeEl.textContent = isSami ? tr('onlyDivvun') : 'TartuNLP + Divvun';
+    badgeEl.textContent = tr('translationUnavailable');
     badgeEl.classList.add('is-basic');
   }
 
@@ -1221,9 +1200,7 @@ async function runPipeline() {
       body: JSON.stringify({
         text,
         source_lang: currentSourceLang,
-        use_tartu: useTartuCheckbox.checked,
         use_llm: true,
-        auto_apply_divvun: autoDivvunCheckbox.checked,
         model: modelSelect.value,
         thinking_level: thinkingSelect.value,
         glossary: glossaryInput.value.trim() || null,
@@ -1271,7 +1248,7 @@ async function runPipeline() {
         receivedResult = true;
         const totalSec = ((Date.now() - startTime) / 1000).toFixed(1);
         lastEndProgress = resultProgress(msg.data, totalSec);
-        updateProgressUI(4, 100, tr(lastEndProgress.title, lastEndProgress.params), tr(lastEndProgress.detailKey), lastEndProgress.state);
+        updateProgressUI(2, 100, tr(lastEndProgress.title, lastEndProgress.params), tr(lastEndProgress.detailKey), lastEndProgress.state);
         displayFinalData(msg.data);
       } else if (msg.type === 'error') {
         throw new Error(msg.message || tr('streamError'));
@@ -1369,14 +1346,6 @@ function initApp() {
   if (localStorage.getItem(STORAGE_KEYS.thinking)) {
     thinkingSelect.value = localStorage.getItem(STORAGE_KEYS.thinking);
   }
-  if (localStorage.getItem(STORAGE_KEYS.autoDivvun) !== null) {
-    autoDivvunCheckbox.checked = localStorage.getItem(STORAGE_KEYS.autoDivvun) === 'true';
-  }
-  const savedUseTartu = localStorage.getItem(STORAGE_KEYS.useTartu)
-    ?? localStorage.getItem('sami_use_llm');
-  if (savedUseTartu !== null) {
-    useTartuCheckbox.checked = savedUseTartu === 'true';
-  }
   if (localStorage.getItem(STORAGE_KEYS.glossary)) {
     glossaryInput.value = localStorage.getItem(STORAGE_KEYS.glossary);
   }
@@ -1410,16 +1379,6 @@ function initApp() {
 
   thinkingSelect.addEventListener('change', () => {
     localStorage.setItem(STORAGE_KEYS.thinking, thinkingSelect.value);
-  });
-
-  autoDivvunCheckbox.addEventListener('change', () => {
-    localStorage.setItem(STORAGE_KEYS.autoDivvun, String(autoDivvunCheckbox.checked));
-  });
-
-  useTartuCheckbox.addEventListener('change', () => {
-    localStorage.setItem(STORAGE_KEYS.useTartu, String(useTartuCheckbox.checked));
-    updateFirstStepPill();
-    updateRawLabels(currentSourceLang);
   });
 
   glossaryInput.addEventListener('input', () => {

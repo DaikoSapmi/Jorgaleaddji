@@ -85,18 +85,6 @@
             placeholder="Valgfri nøkkel (hvis ikke i .env)" class="form-control" />
         </div>
 
-        <!-- Valgbrytere -->
-        <div class="checkbox-stack">
-          <label class="checkbox-label">
-            <input type="checkbox" id="autoApplyDivvun" checked />
-            <span>Automatisk retting før Gemini</span>
-          </label>
-          <label class="checkbox-label">
-            <input type="checkbox" id="useTartu" checked />
-            <span>Bruk TartuNLP til første oversettelse</span>
-          </label>
-        </div>
-
         <!-- Egen ordliste / Terminologi -->
         <div class="field-group settings-glossary-row">
           <div class="field-label-row">
@@ -148,13 +136,9 @@
       <progress id="progressBar" class="pipeline-progress" max="100" value="5" aria-labelledby="progressTitle"></progress>
 
       <div class="progress-steps">
-        <span id="stepPill1" class="step-pill">1. TartuNLP (nor)</span>
+        <span id="stepPill1" class="step-pill">1. DULKA</span>
         <span aria-hidden="true">→</span>
-        <span id="stepPill2" class="step-pill">2. Divvun</span>
-        <span aria-hidden="true">→</span>
-        <span id="stepPill3" class="step-pill">3. Gemini</span>
-        <span aria-hidden="true">→</span>
-        <span id="stepPill4" class="step-pill">4. Sluttkontroll</span>
+        <span id="stepPill2" class="step-pill">2. Divvun Speller</span>
       </div>
       <p id="progressDetail" class="progress-detail"></p>
     </div>
@@ -295,7 +279,7 @@
           </button>
 
           <button type="button" id="tabBtnTartu" class="tab-btn" data-tab="tartu" aria-selected="false">
-            <span id="tabBtnTartuLabel">Råutkast (TartuNLP)</span>
+            <span id="tabBtnTartuLabel">Kildetekst</span>
           </button>
         </div>
 
@@ -331,7 +315,7 @@
         <div id="tabPanelTartu" role="tabpanel" data-panel="tartu" aria-labelledby="tabBtnTartu" hidden="until-found">
           <div class="tabpanel-inner">
             <p id="rawTabCaption" style="margin: 0 0 0.45rem; color: var(--text-soft); font-size: 0.72rem;">
-              Morfologisk førsteutkast fra Universitetet i Tartu (translate.ut.ee):
+              Kildetekst før oversettelse eller språkvask:
             </p>
             <pre id="tartuRawBox" class="raw-pre" lang="se"></pre>
           </div>
@@ -393,19 +377,18 @@
     </div>
     <section id="creditsPanel" class="credits-panel" aria-labelledby="creditsToggle" hidden>
       <ul>
-        <li><a href="https://tartunlp.ai/">TartuNLP / Universitetet i Tartu</a> – <span id="creditTartu">maskinoversettelse.</span></li>
-        <li><a href="https://divvun.no/">Divvun / UiT</a> – <span id="creditDivvun">grammatikk- og stavekontroll.</span></li>
+        <li><a href="https://divvun.no/">Divvun / UiT</a> – <span id="creditDivvun">stavekontroll.</span></li>
         <li><a href="https://ai.google.dev/gemini-api/docs">Google Gemini</a> – <span id="creditGemini">oversettelse og språkvask.</span></li>
         <li><a href="https://satni.org/">Sátni.org</a> – <span id="creditSatni">ord- og termoppslag.</span></li>
         <li><a href="https://samediggi.no/">Sámediggi</a> / <a href="https://giella.org/">Sámi Giellagáldu</a> / <a href="https://www.nrk.no/sapmi/">NRK Sápmi</a> – <span id="creditLanguage">språkfaglig normgrunnlag.</span></li>
       </ul>
-      <p id="creditsPrivacy"><span id="creditsPrivacyIntro">Tekst kan sendes til TartuNLP ved oversettelse, til Divvun for kontroll og til Google når Gemini er aktivert.</span> <a href="https://satni.org">Sátni.org</a> <span id="creditsPrivacyEnd">åpnes ved oppslag.</span></p>
+      <p id="creditsPrivacy"><span id="creditsPrivacyIntro">Tekst sendes til Google for Gemini-oversettelse og til Divvun for stavekontroll.</span> <a href="https://satni.org">Sátni.org</a> <span id="creditsPrivacyEnd">åpnes ved oppslag.</span></p>
     </section>
   </footer>
 
   <div id="spellPopover" popover="auto" class="spell-popover"></div>
 
-  <script type="module" src="/static/app.js?v=8"></script>
+  <script type="module" src="/static/app.js?v=9"></script>
 </body>
 
 </html>
