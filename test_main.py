@@ -1,3 +1,4 @@
+import asyncio
 import json
 import os
 import re
@@ -727,5 +728,18 @@ class TestAsyncPipeline(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(second_call_kwargs["response_format"]["mime_type"], "application/json")
 
 
+class HeartbeatTests(unittest.IsolatedAsyncioTestCase):
+    async def test_with_heartbeat_emits_while_waiting(self):
+        async def slow():
+            await asyncio.sleep(0.2)
+            yield {"type": "result"}
+
+        with patch.object(main, "STREAM_HEARTBEAT_SECONDS", 0.05):
+            events = [e async for e in main.with_heartbeat(slow())]
+        self.assertEqual(events[-1], {"type": "result"})
+        self.assertIn({"type": "heartbeat"}, events)
+
+
 if __name__ == "__main__":
     unittest.main()
+

@@ -87,6 +87,8 @@ docker compose exec sami-translator tail -f /app/logs/diagnostics.log
 
 Loggen har tidsstempel og tilfeldig forespørsels-ID, samt blant annet tekstlengde, språk, tjenestestatus, feiltyper, delnummer og varighet. Den lagrer ikke tekst, ordliste, API-nøkler, IP-adresser eller feiltekster fra tjenestene. Filen roteres ved 5 MB; opptil fire eldre filer beholdes. Volumet beholdes ved vanlig omstart og gjenoppbygging. Beskytt likevel tilgang til loggene og slett dem etter behov. `docker compose down -v` sletter volumet.
 
+Hendelsene `step_start` og `step_end` viser hvilket trinn (`tartu`, `divvun_initial`, `gemini`, `divvun_final`, `speller`) som pågikk, og hvor lenge. Strømmen sender også en `heartbeat` hvert 15. sekund, slik at proxyer ikke stenger en stille forbindelse.
+
 Ved kjøring uten Compose kan fil-logg aktiveres ved å sette miljøvariabelen `JORGALEADDJI_LOG_DIR` til en skrivbar mappe med begrenset tilgang. Den vanlige konsollloggen vises fortsatt med `docker compose logs -f sami-translator` og kan inneholde mer detaljerte feilmeldinger fra tjenestene.
 
 ## Kjøre tester

@@ -57,6 +57,24 @@ async def diagnostic_operation(operation: str, text_length: int, source_lang: st
         diagnostic_request_id.reset(token)
 
 
+@asynccontextmanager
+async def diagnostic_step(step: str):
+    started = time.monotonic()
+    diagnostic_event("step_start", step=step)
+    outcome = "completed"
+    try:
+        yield
+    except asyncio.CancelledError:
+        outcome = "cancelled"
+        raise
+    except Exception:
+        outcome = "error"
+        raise
+    finally:
+        diagnostic_event("step_end", step=step, outcome=outcome,
+                         duration_ms=round((time.monotonic() - started) * 1000))
+
+
 def configure_diagnostic_file() -> Optional[RotatingFileHandler]:
     log_dir = os.getenv("JORGALEADDJI_LOG_DIR", "").strip()
     if not log_dir:
@@ -1438,7 +1456,8 @@ async def _run_single_pipeline_events(
         tartu_raw: Optional[str] = req.text
         tartu_display = req.text
     else:
-        tartu_raw = await call_tartu_mt(req.text, src=src_lang, tgt="sme")
+        async with diagnostic_step("tartu"):
+            tartu_raw = await call_tartu_mt(req.text, src=src_lang, tgt="sme")
         tartu_display = (
             tartu_raw
             if tartu_raw is not None
@@ -1452,7 +1471,8 @@ async def _run_single_pipeline_events(
     )
 
     if tartu_raw is not None:
-        divvun_initial = await call_divvun_grammar_chunked(tartu_raw, stage="initial")
+        async with diagnostic_step("divvun_initial"):
+            divvun_initial = await call_divvun_grammar_chunked(tartu_raw, stage="initial")
         initial_errs = divvun_initial.get("errs", [])
         divvun_pre_corrected: Optional[str] = (
             apply_divvun_suggestions(
@@ -1481,18 +1501,19 @@ async def _run_single_pipeline_events(
             src_lang, 3, 70, "step3_sami" if is_sami_source else "step3_translation",
             "step3_sami_detail" if is_sami_source else "step3_detail", model=chosen_model,
         )
-        llm_result = await call_gemini_refiner(
-            source_text=req.text,
-            tartu_draft=tartu_raw,
-            divvun_corrected=divvun_pre_corrected,
-            divvun_errs=initial_errs,
-            local_tips=local_tips,
-            override_key=effective_key,
-            override_model=req.model,
-            source_lang=src_lang,
-            thinking_level=req.thinking_level,
-            glossary=req.glossary,
-        )
+        async with diagnostic_step("gemini"):
+            llm_result = await call_gemini_refiner(
+                source_text=req.text,
+                tartu_draft=tartu_raw,
+                divvun_corrected=divvun_pre_corrected,
+                divvun_errs=initial_errs,
+                local_tips=local_tips,
+                override_key=effective_key,
+                override_model=req.model,
+                source_lang=src_lang,
+                thinking_level=req.thinking_level,
+                glossary=req.glossary,
+            )
     else:
         if divvun_pre_corrected is None and not is_sami_source:
             llm_result = {
@@ -1520,17 +1541,20 @@ async def _run_single_pipeline_events(
     yield progress_event(src_lang, 4, 88, "step4", "step4_detail")
 
     final_text = gemini_text
-    final_divvun = (
-        await call_divvun_grammar_chunked(final_text, stage="final")
-        if final_text.strip() else {"errs": [], "api_errors": []}
-    )
+    final_divvun = {"errs": [], "api_errors": []}
+    if final_text.strip():
+        async with diagnostic_step("divvun_final"):
+            final_divvun = await call_divvun_grammar_chunked(final_text, stage="final")
     final_errs = final_divvun.get("errs", [])
 
     # Sluttkontrollen skal bare vise feil og foreslå rettinger; teksten endres ikke her.
     # Divvun-forslag etter Gemini må være et eksplisitt valg fra brukeren.
     # Siste ord-for-ord rettskrivingstest via Divvun Speller (/speller/se)
     try:
-        speller_errs = await call_divvun_speller(final_text) if final_text.strip() else []
+        speller_errs = []
+        if final_text.strip():
+            async with diagnostic_step("speller"):
+                speller_errs = await call_divvun_speller(final_text)
         speller_error = None
     except DivvunSpellerError as exc:
         speller_errs = []
@@ -1841,6 +1865,31 @@ async def translate_pipeline(
         return final_data
 
 
+STREAM_HEARTBEAT_SECONDS = 15.0
+
+
+async def with_heartbeat(events: AsyncGenerator[dict, None]) -> AsyncGenerator[dict, None]:
+    """Sender jevnlige heartbeat-hendelser så proxyer ikke stenger en stille strøm."""
+    iterator = events.__aiter__()
+    pending = asyncio.ensure_future(iterator.__anext__())
+    try:
+        while True:
+            done, _ = await asyncio.wait({pending}, timeout=STREAM_HEARTBEAT_SECONDS)
+            if not done:
+                yield {"type": "heartbeat"}
+                continue
+            try:
+                event = pending.result()
+            except StopAsyncIteration:
+                return
+            yield event
+            pending = asyncio.ensure_future(iterator.__anext__())
+    finally:
+        if not pending.done():
+            pending.cancel()
+        await events.aclose()
+
+
 @app.post("/api/translate-stream")
 async def translate_pipeline_stream(
     req: TranslateRequest,
@@ -1856,7 +1905,9 @@ async def translate_pipeline_stream(
     async def event_generator() -> AsyncGenerator[str, None]:
         try:
             async with diagnostic_operation("translate-stream", len(req.text), req.source_lang):
-                async for event in run_translation_pipeline_events(req, header_api_key=x_gemini_api_key):
+                async for event in with_heartbeat(
+                    run_translation_pipeline_events(req, header_api_key=x_gemini_api_key)
+                ):
                     yield json.dumps(event, ensure_ascii=False) + "\n"
         except asyncio.CancelledError:
             logger.info("Klienten avbrøt oversettelsesstrømmen.")
