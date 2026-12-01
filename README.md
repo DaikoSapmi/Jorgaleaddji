@@ -37,36 +37,25 @@ pytest
 
 Gemini-genererte råd og forklaringer direkte fra eksterne tjenester er ikke dekket av disse katalogene ennå.
 
-## Bruk Giellaverdde som egen AI-skill
+## Bruk Giellaverdde og DULKA som egne AI-skills
 
-`skills/giellaverdde/` er en selvstendig skill som kan gjenbrukes utenfor Jorgaleaddji. Den følger den vanlige Agent Skills-strukturen med `SKILL.md` og tilhørende `references/`. Jorgaleaddji leser filene direkte; andre AI-verktøy oppdager ikke nødvendigvis rotmappen `skills/` automatisk, så installer eller kopier skillen til verktøyets støttede plassering.
+`skills/giellaverdde/` er en skill for nordsamisk språkvask, mens `skills/dulka/` er en skill for oversettelse. Begge kan gjenbrukes utenfor Jorgaleaddji. For oversettelse til nordsamisk trenger DULKA også Giellaverdde sine referansefiler. Jorgaleaddji leser filene direkte; andre AI-verktøy oppdager ikke nødvendigvis rotmappen `skills/` automatisk, så installer eller kopier begge skillene til verktøyets støttede plassering.
 
 ### Claude Code
 
-Claude Code oppdager prosjektspesifikke skills under `.claude/skills/` og personlige skills under `~/.claude/skills/`. Fra et klonet Jorgaleaddji-repositorium kan du installere skillen for det aktuelle prosjektet slik:
+Claude Code oppdager prosjektspesifikke skills under `.claude/skills/` og personlige skills under `~/.claude/skills/`. Fra et klonet Jorgaleaddji-repositorium kan du installere begge for det aktuelle prosjektet slik:
 
 ```bash
 mkdir -p .claude/skills
 cp -R /path/to/Jorgaleaddji/skills/giellaverdde .claude/skills/giellaverdde
+cp -R /path/to/Jorgaleaddji/skills/dulka .claude/skills/dulka
 ```
 
-Bytt ut `/path/to/Jorgaleaddji` med stien til klonen. For personlig bruk på tvers av prosjekter kopierer du den i stedet til `~/.claude/skills/giellaverdde/`. Start Claude Code på nytt ved behov, og kall skillen med `/giellaverdde` eller la Claude velge den ut fra beskrivelsen i `SKILL.md`. Se [Claude Code-dokumentasjonen om skills](https://code.claude.com/docs/en/skills).
+Bytt ut `/path/to/Jorgaleaddji` med stien til klonen. For personlig bruk på tvers av prosjekter kopierer du begge mappene til `~/.claude/skills/`, side om side. Start Claude Code på nytt ved behov, og kall skillene med `/giellaverdde` for språkvask eller `/dulka` for oversettelse. Claude kan også velge dem ut fra beskrivelsene i `SKILL.md`. Se [Claude Code-dokumentasjonen om skills](https://code.claude.com/docs/en/skills).
 
 ### Gemini CLI og andre verktøy
 
-Bruk verktøyets dokumenterte installasjons- eller discovery-mekanisme for Agent Skills. Behold hele `giellaverdde/`-mappen, spesielt `SKILL.md` og `references/`, og plasser den der verktøyet forventer skills. Ikke anta at alle klienter automatisk leser `skills/` fra roten; stier og støtte for referansefiler varierer mellom verktøy.
-
-## Bruk DULKA som egen AI-skill
-
-`skills/dulka/SKILL.md` er oversettelsesskillen. For nordsamisk må den installeres sammen med `skills/giellaverdde/`, som inneholder oppslagsfilene DULKA viser til. Kopier begge mappene til verktøyets støttede Agent Skills-plassering.
-
-Eksempel for Claude Code:
-
-```bash
-mkdir -p .claude/skills
-cp -R /path/to/Jorgaleaddji/skills/dulka .claude/skills/dulka
-cp -R /path/to/Jorgaleaddji/skills/giellaverdde .claude/skills/giellaverdde
-```
+Bruk verktøyets dokumenterte installasjons- eller discovery-mekanisme for Agent Skills. Behold hele `giellaverdde/`-mappen, spesielt `SKILL.md` og `references/`, og plasser den sammen med `dulka/` der verktøyet forventer skills. Ikke anta at alle klienter automatisk leser `skills/` fra roten; stier og støtte for referansefiler varierer mellom verktøy.
 
 ## Språklig normgrunnlag
 1. **Sámediggi & Sámi Giellagáldu: Riektačállinrávvagat (reviderejuvvon 2019)** – Tegnsetting (`”...”`, komma, tankestrek `–`, skråstrek), sammensatte ord og flerordsuttrykk (*Min Áigi -aviisa*), store/små forbokstaver, tall- og datobøyning, fremmedord og laktapartihkkalat.
