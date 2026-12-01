@@ -661,6 +661,45 @@ class TestAsyncPipeline(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(result_ev["step1_had_tartu"])
             self.assertEqual(result_ev["step3_final_text"], "Stáhtahálddašeaddji lea addán lobi.")
 
+    async def test_settings_select_tartu_or_direct_gemini_and_skip_all_grammar(self):
+        for use_tartu, expected_draft in ((True, "Tartu draft"), (False, None)):
+            with self.subTest(use_tartu=use_tartu):
+                req = main.TranslateRequest(
+                    text="Source text",
+                    source_lang="eng",
+                    use_tartu=use_tartu,
+                    use_llm=True,
+                    auto_apply_divvun=False,
+                )
+                refiner = AsyncMock(return_value={
+                    "final_translation": "Gemini translation",
+                    "improvements": [],
+                    "llm_active": True,
+                    "used_model": "gemini-4-hydrogen",
+                })
+                with (
+                    patch("main.call_tartu_mt", new=AsyncMock(return_value="Tartu draft")) as tartu,
+                    patch("main.call_divvun_grammar", new=AsyncMock(return_value={"errs": []})) as grammar,
+                    patch("main.call_gemini_refiner", new=refiner),
+                    patch("main.call_divvun_speller", new=AsyncMock(return_value=[])) as speller,
+                ):
+                    events = [event async for event in main.run_translation_pipeline_events(req)]
+
+                if use_tartu:
+                    tartu.assert_awaited_once_with("Source text", src="eng", tgt="sme")
+                else:
+                    tartu.assert_not_awaited()
+                    self.assertIn("Gemini", events[0]["title"])
+                grammar.assert_not_awaited()
+                refiner.assert_awaited_once()
+                self.assertEqual(refiner.await_args.kwargs["tartu_draft"], expected_draft)
+                speller.assert_awaited_once_with("Gemini translation")
+                result = events[-1]["data"]
+                self.assertEqual(result["step1_had_tartu"], use_tartu)
+                self.assertEqual(result["step3_final_text"], "Gemini translation")
+                self.assertEqual(result["final_divvun_errors"], [])
+                self.assertFalse(result["divvun_check_incomplete"])
+
     async def test_step4_skips_redundant_divvun_call_when_no_text_changed(self):
         req = main.TranslateRequest(
             text="Mun deaivvadin Wartha ikte.",

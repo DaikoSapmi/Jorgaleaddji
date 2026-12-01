@@ -440,6 +440,7 @@ class RefinementSchema(BaseModel):
 class TranslateRequest(BaseModel):
     text: str = Field(..., min_length=1, max_length=50_000)
     source_lang: str = Field(default="nor")
+    use_tartu: bool = True
     use_llm: bool = True
     auto_apply_divvun: bool = True
     api_key: Optional[str] = Field(default=None, max_length=256)
@@ -1197,7 +1198,7 @@ AUTOMATISKE SPRÅKVARSLER:
         )
     else:
         draft_section = (
-            "MERK: Maskinoversettelse fra TartuNLP var ikke tilgjengelig for denne teksten. "
+            "Ingen råoversettelse fra TartuNLP er vedlagt. "
             "Oversett direkte fra kildeteksten til idiomatisk nordsamisk."
         )
         draft_hint = (
@@ -1445,17 +1446,23 @@ async def _run_single_pipeline_events(
     is_sami_source = src_lang == "sme"
     effective_key = (req.api_key or header_api_key or GEMINI_API_KEY).strip() or None
 
-    # Trinn 1: Klargjøring eller TartuNLP
+    use_tartu = req.use_tartu and not is_sami_source
+    # Trinn 1: TartuNLP eller direkte Gemini-oversettelse
     yield progress_event(
-        src_lang, 1, 20, "step1_sami" if is_sami_source else "step1_translation",
-        "step1_sami_detail" if is_sami_source else "step1_detail",
+        src_lang, 1, 20,
+        "step1_sami" if is_sami_source else (
+            "step1_translation" if use_tartu else "step1_gemini_translation"
+        ),
+        "step1_sami_detail" if is_sami_source else (
+            "step1_detail" if use_tartu else "step1_gemini_detail"
+        ),
         language={"nor": "Norsk", "swe": "Svenska", "fin": "Suomi", "eng": "English"}.get(src_lang, ""),
     )
 
     if is_sami_source:
         tartu_raw: Optional[str] = req.text
         tartu_display = req.text
-    else:
+    elif use_tartu:
         async with diagnostic_step("tartu"):
             tartu_raw = await call_tartu_mt(req.text, src=src_lang, tgt="sme")
         tartu_display = (
@@ -1463,27 +1470,32 @@ async def _run_single_pipeline_events(
             if tartu_raw is not None
             else ui_message(src_lang, "no_tartu")
         )
+    else:
+        tartu_raw = None
+        tartu_display = ui_message(src_lang, "tartu_skipped")
 
     # Trinn 2: Divvun 1. runde (kjøres KUN når vi faktisk har samisk tekst å sjekke!)
     yield progress_event(
         src_lang, 2, 40, "step2",
-        "step2_detail" if tartu_raw is not None else "step2_skipped",
+        "step2_detail"
+        if tartu_raw is not None and req.auto_apply_divvun
+        else "step2_skipped",
     )
 
+    divvun_initial = {"errs": [], "api_errors": []}
     if tartu_raw is not None:
-        async with diagnostic_step("divvun_initial"):
-            divvun_initial = await call_divvun_grammar_chunked(tartu_raw, stage="initial")
+        if req.auto_apply_divvun:
+            async with diagnostic_step("divvun_initial"):
+                divvun_initial = await call_divvun_grammar_chunked(tartu_raw, stage="initial")
         initial_errs = divvun_initial.get("errs", [])
-        divvun_pre_corrected: Optional[str] = (
-            apply_divvun_suggestions(
+        divvun_pre_corrected: Optional[str] = tartu_raw
+        if req.auto_apply_divvun:
+            divvun_pre_corrected = apply_divvun_suggestions(
                 tartu_raw,
                 initial_errs,
                 protect_proper_nouns=True,
                 source_text="" if is_sami_source else req.text,
             )
-            if req.auto_apply_divvun
-            else tartu_raw
-        )
         local_tips = local_heuristic_checks(
             "" if is_sami_source else req.text,
             divvun_pre_corrected or "",
@@ -1534,15 +1546,18 @@ async def _run_single_pipeline_events(
 
     gemini_text = llm_result.get("final_translation") or ""
     llm_succeeded = bool(llm_result.get("llm_active", False))
-    if not is_sami_source and tartu_raw is None:
+    if use_tartu and tartu_raw is None:
         add_local_improvement(llm_result, src_lang, "no_tartu")
 
     # Trinn 4: Sluttkontroll med Divvun
-    yield progress_event(src_lang, 4, 88, "step4", "step4_detail")
+    yield progress_event(
+        src_lang, 4, 88, "step4",
+        "step4_detail" if req.auto_apply_divvun else "step4_spell_only",
+    )
 
     final_text = gemini_text
     final_divvun = {"errs": [], "api_errors": []}
-    if final_text.strip():
+    if req.auto_apply_divvun and final_text.strip():
         async with diagnostic_step("divvun_final"):
             final_divvun = await call_divvun_grammar_chunked(final_text, stage="final")
     final_errs = final_divvun.get("errs", [])
@@ -1602,8 +1617,13 @@ async def _run_single_pipeline_events(
         "source_lang": src_lang,
         "step1_tartu_raw": tartu_display,
         "step1_raw_translations": (
-            {language: ui_message(language, "no_tartu") for language in UI_LANGUAGES}
-            if tartu_raw is None else {}
+            {
+                language: ui_message(
+                    language, "tartu_skipped" if not req.use_tartu else "no_tartu"
+                )
+                for language in UI_LANGUAGES
+            }
+            if tartu_raw is None and not is_sami_source else {}
         ),
         "step1_had_tartu": tartu_raw is not None,
         "step2_divvun_initial_errors": initial_errs,
@@ -1616,8 +1636,13 @@ async def _run_single_pipeline_events(
         "used_model": llm_result.get("used_model"),
         "final_divvun_errors": merged_final_errs,
         "divvun_check_incomplete": bool(
-            (tartu_raw is not None and divvun_initial.get("api_errors"))
-            or final_divvun.get("api_errors") or speller_error
+            (
+                req.auto_apply_divvun
+                and (
+                    (tartu_raw is not None and divvun_initial.get("api_errors"))
+                    or final_divvun.get("api_errors")
+                )
+            ) or speller_error
         ),
         "divvun_warnings": divvun_warnings,
         "language_tips": combined_tips,
@@ -1626,9 +1651,11 @@ async def _run_single_pipeline_events(
         "pipeline_part",
         part=pipeline_chunk[0] if pipeline_chunk else 1,
         total=pipeline_chunk[1] if pipeline_chunk else 1,
+        tartu_requested=use_tartu if not is_sami_source else None,
         tartu_available=tartu_raw is not None if not is_sami_source else None,
         gemini_requested=req.use_llm,
         gemini_active=llm_succeeded,
+        divvun_grammar_enabled=req.auto_apply_divvun,
         result_incomplete=result_payload["result_incomplete"],
         divvun_incomplete=result_payload["divvun_check_incomplete"],
     )

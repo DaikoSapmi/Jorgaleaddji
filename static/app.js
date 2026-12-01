@@ -1,6 +1,6 @@
 // Jorgaleaddji & Divvun Studio – Client Application
 
-import { UI_STRINGS } from './ui-strings.js?v=5';
+import { UI_STRINGS } from './ui-strings.js?v=6';
 
 const STORAGE_KEYS = {
   apiKey: 'sami_gemini_key',
@@ -8,7 +8,7 @@ const STORAGE_KEYS = {
   thinking: 'sami_thinking_level',
   lang: 'sami_source_lang',
   autoDivvun: 'sami_auto_divvun',
-  useLlm: 'sami_use_llm',
+  useTartu: 'sami_use_tartu',
   glossary: 'sami_glossary',
 };
 
@@ -97,7 +97,7 @@ const keyInput = document.getElementById('geminiKeyInput');
 const modelSelect = document.getElementById('geminiModel');
 const thinkingSelect = document.getElementById('thinkingLevel');
 const autoDivvunCheckbox = document.getElementById('autoApplyDivvun');
-const useLlmCheckbox = document.getElementById('useLlm');
+const useTartuCheckbox = document.getElementById('useTartu');
 const glossaryInput = document.getElementById('glossaryInput');
 const badgeEl = document.getElementById('pipelineBadge');
 const headerModelBadge = document.getElementById('headerModelBadge');
@@ -161,7 +161,7 @@ function translateStaticUI() {
     '#keyHelpPriceLink': 'keyHelpPriceLink',
     '#keyHelpClose': 'close',
     '#autoApplyDivvun + span': 'autoDivvun',
-    '#useLlm + span': 'useGemini',
+    '#useTartu + span': 'useTartu',
     'label[for="glossaryInput"]': 'glossary',
     '#starterGlossaryBtn': 'starter',
     '#cancelBtn': 'cancel',
@@ -223,15 +223,29 @@ function translateStaticUI() {
 
 function updateRawLabels(sourceLang) {
   const isSami = sourceLang === 'sme';
+  const resultMatchesLanguage = lastResult?.source_lang === sourceLang;
+  const usedTartu = !isSami && (resultMatchesLanguage
+    ? lastResult.step1_had_tartu : useTartuCheckbox.checked);
   document.getElementById('tabBtnTartuLabel').textContent = isSami
-    ? tr('originalText') : `${tr('rawDraft')} (TartuNLP ${sourceLang}→sme)`;
-  document.getElementById('rawTabCaption').textContent = tr(isSami ? 'originalCaption' : 'rawCaption');
+    ? tr('originalText')
+    : usedTartu ? `${tr('rawDraft')} (TartuNLP ${sourceLang}→sme)` : tr('geminiDirectDraft');
+  document.getElementById('rawTabCaption').textContent = tr(
+    isSami ? 'originalCaption' : usedTartu ? 'rawCaption' : 'geminiDirectCaption'
+  );
   if (lastResult?.step1_raw_translations?.[currentSourceLang]) {
     document.getElementById('tartuRawBox').textContent = lastResult.step1_raw_translations[currentSourceLang];
     document.getElementById('tartuRawBox').lang = LANG_UI[currentSourceLang].htmlLang;
   } else {
     document.getElementById('tartuRawBox').lang = 'se';
   }
+}
+
+function updateFirstStepPill(lang = currentSourceLang) {
+  const stepPill1 = document.getElementById('stepPill1');
+  if (!stepPill1) return;
+  stepPill1.textContent = lang === 'sme'
+    ? tr('preparation')
+    : tr(useTartuCheckbox.checked ? 'tartuFirst' : 'geminiFirst');
 }
 
 // --- Focusgroup & Scrollability Progressive Enhancement (per modern-web-guidance: tabs) ---
@@ -426,8 +440,7 @@ function setSourceLang(lang, persist = true) {
 
   updateRawLabels(lastResult?.source_lang || currentSourceLang);
 
-  const stepPill1 = document.getElementById('stepPill1');
-  if (stepPill1) stepPill1.textContent = lang === 'sme' ? tr('preparation') : `1. TartuNLP (${lang})`;
+  updateFirstStepPill(lang);
   updateCounts();
   setTargetViewMode(isTargetEditMode);
   if (!document.getElementById('pipelineDetails').hidden) {
@@ -1208,7 +1221,8 @@ async function runPipeline() {
       body: JSON.stringify({
         text,
         source_lang: currentSourceLang,
-        use_llm: useLlmCheckbox.checked,
+        use_tartu: useTartuCheckbox.checked,
+        use_llm: true,
         auto_apply_divvun: autoDivvunCheckbox.checked,
         model: modelSelect.value,
         thinking_level: thinkingSelect.value,
@@ -1358,8 +1372,10 @@ function initApp() {
   if (localStorage.getItem(STORAGE_KEYS.autoDivvun) !== null) {
     autoDivvunCheckbox.checked = localStorage.getItem(STORAGE_KEYS.autoDivvun) === 'true';
   }
-  if (localStorage.getItem(STORAGE_KEYS.useLlm) !== null) {
-    useLlmCheckbox.checked = localStorage.getItem(STORAGE_KEYS.useLlm) === 'true';
+  const savedUseTartu = localStorage.getItem(STORAGE_KEYS.useTartu)
+    ?? localStorage.getItem('sami_use_llm');
+  if (savedUseTartu !== null) {
+    useTartuCheckbox.checked = savedUseTartu === 'true';
   }
   if (localStorage.getItem(STORAGE_KEYS.glossary)) {
     glossaryInput.value = localStorage.getItem(STORAGE_KEYS.glossary);
@@ -1400,8 +1416,10 @@ function initApp() {
     localStorage.setItem(STORAGE_KEYS.autoDivvun, String(autoDivvunCheckbox.checked));
   });
 
-  useLlmCheckbox.addEventListener('change', () => {
-    localStorage.setItem(STORAGE_KEYS.useLlm, String(useLlmCheckbox.checked));
+  useTartuCheckbox.addEventListener('change', () => {
+    localStorage.setItem(STORAGE_KEYS.useTartu, String(useTartuCheckbox.checked));
+    updateFirstStepPill();
+    updateRawLabels(currentSourceLang);
   });
 
   glossaryInput.addEventListener('input', () => {
