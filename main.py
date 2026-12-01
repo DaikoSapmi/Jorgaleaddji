@@ -210,7 +210,7 @@ VALID_IIJA_LOANWORDS = {
 }
 
 GIELLAVERDDE_SKILL_DIR = os.path.join(
-    os.path.dirname(os.path.abspath(__file__)), ".agent", "skills", "giellaverdde"
+    os.path.dirname(os.path.abspath(__file__)), "skills", "giellaverdde"
 )
 GIELLAVERDDE_REFS_DIR = os.path.join(GIELLAVERDDE_SKILL_DIR, "references")
 
@@ -266,7 +266,7 @@ def list_giellaverdde_references() -> List[str]:
 
 
 def read_giellaverdde_reference(filename: str, max_chars: int = 45000) -> str:
-    """Leser en trygt hvitelistet referansefil fra .agent/skills/giellaverdde/references/."""
+    """Leser en trygt hvitelistet referansefil fra skills/giellaverdde/references/."""
     clean_name = os.path.basename((filename or "").strip())
     available = list_giellaverdde_references()
     if clean_name not in available:
@@ -287,7 +287,7 @@ def read_giellaverdde_reference(filename: str, max_chars: int = 45000) -> str:
 
 
 def load_giellaverdde_skill_core() -> str:
-    """Laster SKILL.md + 01-nrk-standarda.md fra ./.agent/skills/giellaverdde som systeminstruks."""
+    """Laster SKILL.md + 01-nrk-standarda.md fra ./skills/giellaverdde som systeminstruks."""
     skill_path = os.path.join(GIELLAVERDDE_SKILL_DIR, "SKILL.md")
     if not os.path.isfile(skill_path):
         logger.warning("Fant ikke giellaverdde SKILL.md på %s; bruker minimal reserveinstruks.", skill_path)

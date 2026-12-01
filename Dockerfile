@@ -10,7 +10,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 COPY main.py test_main.py ./
 COPY static ./static
-COPY .agent ./.agent
+COPY skills ./skills
 
 RUN useradd --create-home --shell /bin/bash appuser \
     && mkdir -p /app/logs \
