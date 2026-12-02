@@ -9,7 +9,7 @@ Et helhetlig oversettelses-, språkvask- og korrekturverktøy for nordsamisk (*d
 4. **Engelsk → davvisámegiella:** Oversettelse til nordsamisk.
 5. **Davvisámegiella → davvisámegiella:** Språkvask og korrektur av eksisterende nordsamisk tekst.
 
-Oversettelse går direkte fra kildeteksten til Gemini med DULKA-skillen som oversetter. Ved nordsamisk kildetekst brukes Giellaverdde til språkvask. Divvun Speller kontrollerer stavemåte til slutt. Forslag endrer ikke teksten automatisk. Vurder alltid resultatet; hvis en tjeneste ikke fullfører, vises advarsler.
+Oversettelse går direkte fra kildeteksten til Gemini med dulka-skillen som oversetter. Ved nordsamisk kildetekst brukes Giellaverdde til språkvask. Divvun Speller kontrollerer stavemåte til slutt. Forslag endrer ikke teksten automatisk. Vurder alltid resultatet; hvis en tjeneste ikke fullfører, vises advarsler.
 
 ## Nytt i Gemini 4 Edition
 - **Google GenAI SDK (`google-genai >= 3.2.0`) & Interactions API:** Modellvalget omfatter `gemini-4-hydrogen` (standard), `gemini-4-argon`, `gemini-3.8-flash` og `gemini-3.5-flash-lite`, med valgbar tenkedybde (`low`, `medium`, `high`). Ved utilgjengelig modell eller kvoteproblemer forsøkes Hydrogen, deretter Flash og Flash-Lite, uten å prøve Argon automatisk. Tilgjengelighet, kvoter og priser avhenger av Google og API-prosjektet; sjekk [Googles priser](https://ai.google.dev/gemini-api/docs/pricing). Gemini-forespørsler har en timeout på 10 minutter.
