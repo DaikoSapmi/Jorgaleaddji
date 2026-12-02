@@ -1,4 +1,4 @@
-# Jorgaleaddji & Divvun Studio (Gemini 4 Edition)
+# Jorgaleaddji (Gemini 4 Edition)
 
 Et helhetlig oversettelses-, språkvask- og korrekturverktøy for nordsamisk (*davvisámegiella*), tilpasset Docker (Apple Silicon / Linux) og konfigurert på **port 8090**.
 
