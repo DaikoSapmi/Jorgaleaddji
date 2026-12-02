@@ -83,7 +83,7 @@ const MODEL_DESCRIPTIONS = {
   eng: ['Default', 'Alternative', 'Fallback', 'Fallback'],
   sme: ['Standárda', 'Eará válljen', 'Várreválljen', 'Várreválljen'],
 };
-const MODEL_IDS = ['gemini-4-hydrogen', 'gemini-4-argon', 'gemini-3.8-flash', 'gemini-3.5-flash-lite'];
+const MODEL_IDS = ['gemini-4-hydrogen', 'gemini-4-carbon', 'gemini-3.8-flash', 'gemini-3.5-flash-lite'];
 
 const sourceEl = document.getElementById('sourceText');
 const targetEl = document.getElementById('targetText');

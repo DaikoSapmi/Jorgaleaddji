@@ -110,8 +110,8 @@ DEFAULT_MODEL_CHOICES: List[Dict[str, str]] = [
         "display_name": "Gemini 4 Hydrogen",
     },
     {
-        "id": "gemini-4-argon",
-        "display_name": "Gemini 4 Argon",
+        "id": "gemini-4-carbon",
+        "display_name": "Gemini 4 Carbon",
     },
     {
         "id": "gemini-3.8-flash",

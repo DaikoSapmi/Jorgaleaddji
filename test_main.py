@@ -228,8 +228,8 @@ class TestJorgaleaddjiCore(unittest.TestCase):
         self.assertEqual(model, "gemini-4-hydrogen")
         self.assertIsNotNone(note)
 
-        valid_model, valid_note = main.normalize_gemini_model("gemini-4-argon")
-        self.assertEqual(valid_model, "gemini-4-argon")
+        valid_model, valid_note = main.normalize_gemini_model("gemini-4-carbon")
+        self.assertEqual(valid_model, "gemini-4-carbon")
         self.assertIsNone(valid_note)
 
     def test_glossary_and_language_specific_system_instruction(self):
@@ -266,7 +266,7 @@ class TestJorgaleaddjiCore(unittest.TestCase):
 class TestAsyncPipeline(unittest.IsolatedAsyncioTestCase):
     async def test_model_discovery_only_offers_configured_choices(self):
         async def models():
-            for name in ("gemini-4-carbon", "gemini-3.8-flash", "gemini-4-hydrogen", "gemini-4-argon"):
+            for name in ("gemini-4-argon", "gemini-3.8-flash", "gemini-4-hydrogen", "gemini-4-carbon"):
                 yield types.SimpleNamespace(name=f"models/{name}")
 
         fake_client = MagicMock()
@@ -275,7 +275,7 @@ class TestAsyncPipeline(unittest.IsolatedAsyncioTestCase):
             available = await main.fetch_available_gemini_models("test-key")
         self.assertEqual(
             [model["id"] for model in available],
-            ["gemini-4-hydrogen", "gemini-4-argon", "gemini-3.8-flash"],
+            ["gemini-4-hydrogen", "gemini-4-carbon", "gemini-3.8-flash"],
         )
 
     async def test_gemini_fallback_order_never_adds_unlisted_models(self):
@@ -288,7 +288,7 @@ class TestAsyncPipeline(unittest.IsolatedAsyncioTestCase):
         )
         for selected, expected in (
             ("gemini-4-hydrogen", ["gemini-4-hydrogen", "gemini-3.8-flash", "gemini-3.5-flash-lite"]),
-            ("gemini-4-argon", ["gemini-4-argon", "gemini-4-hydrogen", "gemini-3.8-flash", "gemini-3.5-flash-lite"]),
+            ("gemini-4-carbon", ["gemini-4-carbon", "gemini-4-hydrogen", "gemini-3.8-flash", "gemini-3.5-flash-lite"]),
         ):
             with self.subTest(model=selected):
                 client = MagicMock()
@@ -624,7 +624,7 @@ class TestAsyncPipeline(unittest.IsolatedAsyncioTestCase):
                         "final_translation": "Stáhtahálddašeaddji lea addán lobi.",
                         "improvements": ["Direkte oversatt med Gemini 4."],
                         "llm_active": True,
-                        "used_model": "gemini-4-argon",
+                        "used_model": "gemini-4-carbon",
                     }
                 ),
             ),
@@ -668,7 +668,7 @@ class TestAsyncPipeline(unittest.IsolatedAsyncioTestCase):
             res = await main.call_gemini_refiner(
                 source_text="Saken ble behandlet av kommunestyret.",
                 override_key="test_valid_key_12345",
-                override_model="gemini-4-argon",
+                override_model="gemini-4-carbon",
                 source_lang="nor",
                 thinking_level="high",
                 glossary="kommunestyret = suohkanstivra",
